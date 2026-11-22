@@ -33,9 +33,6 @@ end
 if not dap_root then
     missing[#missing + 1] = "nvim-dap"
 end
-if not (pcall(require, "fibrous")) then
-    missing[#missing + 1] = "fibrous"
-end
 if #missing > 0 then
     print("SKIP  gdb remote server e2e: missing " .. table.concat(missing, ", "))
     h.done("gdb remote server e2e (skipped)")

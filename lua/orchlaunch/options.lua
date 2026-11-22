@@ -12,7 +12,8 @@ local M = {}
 ---@field close_on_write boolean
 
 ---@class OrchUiOptions
----@field backend "buffer" | "fibrous"
+---@field backend "buffer"
+---@field picker "visual" | "select"
 ---@field edit OrchUiEditOptions
 ---@field virtual_text boolean
 
@@ -30,6 +31,7 @@ local function defaults()
         write_schema_ref = false,
         ui = {
             backend = "buffer",
+            picker = "visual",
             edit = { window = "float", fold_others = false, close_on_write = true },
             virtual_text = true,
         },
@@ -37,7 +39,10 @@ local function defaults()
 end
 
 local WINDOWS = { split = true, vsplit = true, float = true, tab = true }
-local BACKENDS = { buffer = true, fibrous = true }
+-- Only the buffer backend remains; other values warn and fall back so old
+-- configs (ui.backend = "fibrous") degrade gracefully instead of raising.
+local BACKENDS = { buffer = true }
+local PICKERS = { visual = true, select = true }
 
 ---@type OrchOptions
 local current = defaults()
@@ -69,6 +74,13 @@ function M.setup(opts)
             vim.log.levels.WARN
         )
         ui.backend = "buffer"
+    end
+    if not PICKERS[ui.picker] then
+        vim.notify(
+            ("[orchlaunch] unknown ui.picker %q; using \"visual\""):format(tostring(ui.picker)),
+            vim.log.levels.WARN
+        )
+        ui.picker = "visual"
     end
     if not WINDOWS[ui.edit.window] then
         vim.notify(

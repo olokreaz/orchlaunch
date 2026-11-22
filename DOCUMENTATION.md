@@ -127,15 +127,12 @@ configure preset and one per visible build preset. A build-preset profile
 records its `build_preset` and the configure preset it resolves to; its name is
 disambiguated (`<name> (build)`) only on collision. Importing again adds nothing.
 
-The profile manager (`:OrchLaunchCMake`) is a list with **New** (`a`), **Edit**
-(`e`), **Delete** (`D`), **Toggle** (`t`, enable/disable), **Set active** (`A`),
-**Import** (`i`) and **Project** (`p`, edit the CMake project directory).
-Choosing **Set active** enables the profile.
-
-The editor is a fibrous form. Move with `Tab`/`Shift+Tab` (or `s` to jump to a
-field by letter), press `<CR>` to edit the focused field, `<Space>` to toggle
-booleans, `<C-s>` to save and `q`/`<Esc>` to close. Sections (Profile, Build,
-Toolchain, Arguments, Variables) are laid out in two columns.
+The profile manager (`:OrchLaunchCMake`) lists the profiles with `vim.ui.select`
+and opens the chosen one as a JSON buffer for editing. Creating, toggling and
+importing are plain buffer actions:
+`:OrchLaunchNew cmake_profile` creates a manual profile, `enabled` is a field in
+the JSON, and `:OrchLaunchImportCMakePresets` imports presets as disabled
+profiles.
 
 Manual profiles expose every field — name, enabled, toolchain, generator, build
 type, directories, **test preset**, args, definitions and environment — and
@@ -359,13 +356,14 @@ Unknown macros are left as written, so a typo stays visible.
 
 ## UI
 
-By default (`ui.backend = "buffer"`) OrchLaunch has no windows of its own for
-configuration: the `.orch/*.json` files are edited as **plain JSON buffers**, so
-highlighting, folding, undo and your other plugins just work. Lists and choices
-go through `vim.ui.select` / `vim.ui.input`, which means telescope, snacks,
-fzf-lua or dressing show them if you use one of those. `fibrous.nvim` is only
-needed for the optional `ui.backend = "fibrous"` browser (`:OrchLaunch` then
-opens the old list + details dialog).
+By default OrchLaunch has no windows of its own for configuration: the
+`.orch/*.json` files are edited as **plain JSON buffers**, so highlighting,
+folding, undo and your other plugins just work. Choices (configurations,
+profiles, presets, targets, tools) open in a **keyboard-driven floating list**
+(`ui.picker = "visual"`, the default): `j`/`k` move, Enter confirms, `Esc`/`q`
+cancels. With `ui.picker = "select"` the same choices go through
+`vim.ui.select` / `vim.ui.input`, so telescope, snacks, fzf-lua or dressing
+show them if you use one of those.
 
 ### Editing
 
@@ -465,7 +463,8 @@ require("orchlaunch").setup({
   jsonls = true,              -- register the schemas with jsonls
   write_schema_ref = false,   -- add a "$schema" URL (raw GitHub) when writing
   ui = {
-    backend = "buffer",       -- "buffer" | "fibrous"
+    backend = "buffer",       -- the only backend (kept for compatibility)
+    picker = "visual",        -- "visual" (floating keyboard list) | "select" (vim.ui.select)
     edit = {
       window = "float",       -- "split" | "vsplit" | "float" | "tab"
       fold_others = false,    -- fold the other entries (this window only)
@@ -482,21 +481,6 @@ Floating editors (the default) behave like a form: `:w` saves and closes the
 window, `q`/`<Esc>` close it (unsaved changes are protected), and
 `close_on_write = false` keeps it open after saving.
 
-### The fibrous browser
-
-With `ui.backend = "fibrous"`, `:OrchLaunch` opens the Run/Debug Configurations
-browser with these keys:
-
-| Key | Action |
-| --- | --- |
-| `<Tab>` / `<S-Tab>` | Move focus |
-| `j` / `k` | Move in the list |
-| `r` / `d` | Run / Debug the selected configuration |
-| `e` / `a` / `y` / `D` | Edit / New / Duplicate / Delete |
-| `A` | Set as the active configuration |
-| `m` | Load the CMake project (configure + discover targets) |
-| `<Esc>` | Close |
-
 The active configuration is remembered per project (outside `.orch`, in
 Neovim's state directory) and is what `:OrchLaunchRun` / `:OrchLaunchDebug`
 use when no name is given.
@@ -511,9 +495,7 @@ and `remote-debug` configurations attach (`connection = "host:port"`, e.g. after
 
 `:OrchLaunchDebugger` delegates to **nvim-dap-view** (or nvim-dap-ui) when it is
 installed, which adds watches, REPL/console, exceptions and expandable scopes.
-Without those plugins the built-in fibrous panel is used: threads, frames,
-scopes and variables with Continue/Pause/Step Over/In/Out/Restart/Stop/Toggle BP
-controls, re-rendered on session events.
+Install one of them for a debugger panel; OrchLaunch does not ship its own.
 
 CMake configure/build/install and external-tool steps run asynchronously, so
 Neovim stays responsive; `:OrchLaunchCancel` stops the active step. Their output
@@ -529,14 +511,13 @@ and persist per project in `.orch/breakpoints.json`:
 - `:OrchLaunchBreakpoints` / `:OrchLaunchClearBreakpoints` — manage all.
 
 Known limits: attaching to an existing PID may be blocked by
-`kernel.yama.ptrace_scope`; GDB remote-attach to `gdbserver` is not supported
-(LLDB attach is).
+`kernel.yama.ptrace_scope`.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
-| `:OrchLaunch` | Pick and run a configuration (fibrous browser with `ui.backend = "fibrous"`) |
+| `:OrchLaunch` | Pick and run a configuration |
 | `:OrchLaunchSelect [name]` | Set the active configuration |
 | `:OrchLaunchRun [name]` | Run a configuration (active when omitted) |
 | `:OrchLaunchDebug [name]` | Debug a configuration (active when omitted) |
@@ -560,7 +541,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchCancel` | Cancel the running CMake or external-tool step |
 | `:OrchLaunchCreateProject [dir]` | Create a `.orch` project |
 | `:OrchLaunchReload` | Reload all `.orch` files |
-| `:OrchLaunchDebugger` | Open the debugger UI (dap-view/dap-ui, fibrous fallback) |
+| `:OrchLaunchDebugger` | Open the debugger UI (nvim-dap-view / nvim-dap-ui) |
 | `:OrchLaunchToggleBreakpoint` | Toggle a breakpoint at the cursor |
 | `:OrchLaunchBreakpoint <expr>` | Set a conditional breakpoint at the cursor |
 | `:OrchLaunchLogBreakpoint <msg>` | Set a log point at the cursor |
@@ -666,14 +647,13 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Target resolution for native/remote: prefer File API artifact (absolute/relative resolved), fallback to filesystem search in build dir for common names.
 - Legacy flat `cmake` object auto-migrated to single profile named `Default`.
 
-### UI (fibrous)
-- The whole UI is built on [`fibrous.nvim`](https://github.com/mbrea-c/fibrous.nvim). `ui/fibrous/form.lua` provides the shared form scaffolding (state, `<C-s>` save, close, `.orch` test hooks) and `ui/fibrous/fields.lua` the continuous keyboard navigation: `Tab`/`Shift+Tab` step between fields, `s` jumps by letter, `<CR>` enters a field, `<Esc>` leaves a single-line field.
-- Browser (`ui/fibrous/browser.lua`): configurations with an active marker, details pane, actions (`r` run, `d` debug, `e` edit, `a` new, `y` duplicate, `D` delete, `A` set active, `m` load CMake, `t` targets, `q`/`<Esc>` close) and hints for the CMake/toolchain managers.
-- CMake Targets browser (`ui/fibrous/targets.lua`): every discovered target with artifact details and build/run/debug/edit-config actions.
-- Editors per type: native/remote/compound/toolchain/external tool/CMake project, all using the same form scaffolding.
-- CMake profile editor (`ui/fibrous/cmake_profile.lua`): manual profiles are fully editable; preset-derived profiles are read-only (imported from the preset JSON files and never created by hand). It keeps a `.orch` scripting facade (`fields`, `values`, `set`, `save`, `close`) for the tests.
-- List dialogs (`ui/fibrous/list.lua` plus the specs in `ui/dialogs/`): generic list with a details pane and actions (New/Edit/Delete/Toggle/Set Active/Import/Project; `a,e,D,t,A,i,p`).
-- Project-wide CMake project editor accessible via `p` in the CMake profiles manager or `:OrchLaunchCMakeProject`.
+### UI
+- Configuration editing is plain JSON buffers (see *UI* at the top): highlight,
+  fold, undo and your other plugins just work.
+- Pickers use the keyboard-driven floating list (`ui.picker = "visual"`,
+  default) or `vim.ui.select` / `vim.ui.input` (`ui.picker = "select"`;
+  telescope, snacks, fzf-lua, dressing).
+- `:OrchLaunchCMakeProject` edits the project-wide CMake project directory.
 
 ### Commands
 - `:OrchLaunch` / `:OrchLaunchBrowser` — open browser

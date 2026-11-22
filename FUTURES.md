@@ -48,16 +48,12 @@
 - [x] Переход к записи конфигурации в `.orch` через `:OrchLaunchEdit configs <имя>`
 - [x] Preflight `:OrchLaunchCheck` (инструменты + интеграции)
 
-## UI (fibrous)
-- [x] Весь UI на `fibrous.nvim`: формы, браузер, редакторы, диалоги, панель отладчика
-- [x] Общий каркас форм (`ui/fibrous/form.lua`): `<C-s>` save, close, `.orch` хуки
-- [x] Навигация по полям (`ui/fibrous/fields.lua`): `Tab`/`Shift+Tab`, flash-jump `s`, `<Esc>`
-- [x] Браузер конфигураций (Run/Debug): список, детали, действия r/d/e/a/y/D/A/m
-- [x] Редакторы: native/remote-debug/compound, toolchain, external tool, CMake project
-- [x] Редактор CMake-профиля (field-list, read-only preset-профили, `.orch` фасад)
-- [x] Target-picker (select CMake targets + свободный путь)
-- [x] Списочные диалоги: Toolchains, External Tools, CMake Profiles (импорт пресетов, toggle, set active, project)
-- [x] Fallback-путь на Volt удалён — fibrous единственный UI
+## UI (buffer-UI)
+- [x] Конфигурации редактируются как обычные JSON-буферы: подсветка, фолдинг, undo, свои плагины (см. `README`/`DOCUMENTATION`)
+- [x] Клавиатурный визуальный пикер (floating-список, `ui.picker = "visual"`, дефолт): выбор конфигураций, профилей/пресетов, target, тулчейнов, инструментов и меню `<leader>o`; `ui.picker = "select"` → `vim.ui.select`
+- [x] `:OrchLaunchEdit <file> <entry>`, `:OrchLaunchNew`, `:OrchLaunchRunHere`
+- [x] Virtual text в `run_configurations.json` (резолв исполняемого файла)
+- [x] Панель отладчика делегируется nvim-dap-view / nvim-dap-ui (`:OrchLaunchDebugger`)
 
 ## Команды
 - [x] `:OrchLaunch`, `:OrchLaunchCreateProject`, `:OrchLaunchReload`
@@ -70,10 +66,9 @@
 
 ## Тесты
 - [x] Unit + интеграционные: api_core, cmake_*, config_serialization, preflight, breakpoints
-- [x] E2E: `e2e_cmake_test.lua` (presets → configure → targets → build → run → ctest → install), `e2e_runner_test.lua`, `e2e_ui_test.lua` (fibrous формы/диалоги)
-- [x] Реальный debug: `e2e_debug_lldb_test`, `e2e_debugger_panel_test`, `e2e_debug_backends_test`, `e2e_debug_attach_test`, `e2e_debug_controls_test`, `e2e_debug_breakpoints_test`
-- [x] Функциональные в tmux: `tests/func/run.sh` (6 сценариев)
-- [x] Функциональные в tmux: `tests/func/menu_run.sh` (меню `<leader>o`, статусная строка, `<leader>or` доходит до runner)
+- [x] E2E: `e2e_cmake_test.lua` (presets → configure → targets → build → run → ctest → install), `e2e_runner_test.lua`, buffer-UI (edit/select)
+- [x] Реальный debug: `e2e_debug_lldb_test`, `e2e_debug_backends_test`, `e2e_debug_attach_test`, `e2e_debug_breakpoints_test`, `e2e_debug_gdb_server_test`, `e2e_debug_remote_server_test`, `e2e_debug_remote_steps_test`
+- [x] Функциональные в tmux: `tests/func/native_debug_run.sh` (Step In/Over/Out, Continue)
 
 ## Меню и клавиши (`menu.lua`)
 - [x] Единое меню `setup_keymaps("<leader>o")`: запуск/отладка, выбор конфигураций, профилей и target, сборка, CTest, breakpoints, отладчик
@@ -83,6 +78,7 @@
 - [ ] Выбор клавиш и префикса через `opts`, а не захардкоженный `<leader>o`
 
 ## Не реализовано (планы)
+- [ ] Заменить встроенный пикер (`orchlaunch.ui.picker`) на [nui.nvim](https://github.com/MunifTanjim/nui.nvim) + [nui-components](https://github.com/grapp-dev/nui-components.nvim) — тот же шов, вызовы не меняются
 - [ ] Compound: stop-on-failure / continue-on-error, таймауты, параллельный запуск
 - [ ] Console: более детальная телеметрия, захват вывода в буфер/log
 - [ ] UI: автотесты на фокус и edge-cases пустых списков
@@ -94,9 +90,9 @@
 - [ ] Шаги (Into/Out) на remote-сессии проверены только для `lldb-server`, не для `gdbserver`
 
 ## Известные ограничения
-- Требуются `fibrous.nvim`, Neovim >= 0.10 и `vim.system` (JSON — встроенный `vim.json`)
+- Требуются Neovim >= 0.10 и `vim.system` (JSON — встроенный `vim.json`)
 - Отладка требует `nvim-dap` и адаптер (`lldb-dap`/`lldb-vscode` или `gdb` с DAP)
 - Attach к чужому PID может блокироваться `kernel.yama.ptrace_scope=1`
-- Remote-attach к `gdbserver` и `lldb-server` работает через клиент LLDB (lldb-dap); GDB-адаптер с `gdbserver` не проверен
+- Remote-attach к `gdbserver` и `lldb-server` работает через клиент LLDB (lldb-dap); GDB-адаптер с `gdbserver` проверен e2e-тестом `e2e_debug_gdb_server_test.lua` (в песочницах с перехватом TCP-соединений тест может не пройти — окружение, не плагин)
 - При `gdbserver` nvim-dap показывает служебную остановку до `main` (строка 0) и выводит `E474`/`switchbuf`-предупреждение; сессия работает, это поведение nvim-dap
 - Поддерживается и проверяется только Linux. Windows и macOS не поддерживаются на данный момент (осознанное решение)

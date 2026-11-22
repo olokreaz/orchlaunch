@@ -18,7 +18,7 @@ if not deps_root or deps_root == "" then
     deps_root = vim.fn.stdpath("data") .. "/lazy"
 end
 
-for _, dependency in ipairs({ "plenary.nvim", "fibrous.nvim" }) do
+for _, dependency in ipairs({ "plenary.nvim" }) do
     local path = deps_root .. "/" .. dependency
     if vim.fn.isdirectory(path) == 1 then
         vim.opt.rtp:append(path)

@@ -1,7 +1,7 @@
 -- OrchLaunch — environment preflight ("doctor").
 --
 -- Checks the external tools the plugin relies on (CMake, compilers, debug
--- adapters) and the optional integrations (nvim-dap, fibrous). Reports what is
+-- adapters) and the optional integrations (nvim-dap). Reports what is
 -- available so a misconfigured toolchain is obvious before a run/debug starts.
 
 local M = {}
@@ -88,7 +88,6 @@ function M.checks()
     checks[#checks + 1] = command_check("LLDB (lldb-server)", "lldb-server", false)
     checks[#checks + 1] = command_check("GDB", "gdb", false)
     checks[#checks + 1] = module_check("nvim-dap", "dap")
-    checks[#checks + 1] = module_check("fibrous.nvim", "fibrous")
     return checks
 end
 

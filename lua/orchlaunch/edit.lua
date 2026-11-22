@@ -1,6 +1,6 @@
--- OrchLaunch — Buffer-based JSON editing UI.
+-- OrchLaunch — buffer-based editing UI.
 --
--- Replaces fibrous-based forms with plain JSON buffer editing.
+-- Plain JSON buffer editing of the `.orch/*.json` files.
 -- Provides :OrchLaunchEdit, :OrchLaunchNew and validation integration.
 
 local config = require("orchlaunch.config")

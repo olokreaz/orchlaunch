@@ -6,6 +6,7 @@
 
 local state = require("orchlaunch.state")
 local notify = require("orchlaunch.notify").notify
+local picker = require("orchlaunch.ui.picker")
 
 local M = {}
 
@@ -203,7 +204,7 @@ function M.open()
         status.profile and (" · " .. status.profile) or ""
     )
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = prompt,
         format_item = function(item)
             return item.label

@@ -37,6 +37,9 @@ local orch = require("orchlaunch")
 local state = require("orchlaunch.state")
 local config = require("orchlaunch.config")
 
+-- These tests script `vim.ui.select`, so pin the select backend.
+require("orchlaunch.options").setup({ ui = { picker = "select" } })
+
 -- ---- no project loaded ---------------------------------------------------------
 reset()
 for name, fn in pairs({

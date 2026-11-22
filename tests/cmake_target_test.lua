@@ -75,34 +75,6 @@ check("build produces artifact", (function()
     return path ~= nil and vim.fn.filereadable(path) == 1
 end)())
 
--- 3. editor target select ----------------------------------------------------
-if not (pcall(require, "fibrous")) then
-    print("SKIP  editor target select (fibrous is not installed)")
-else
-    local editor = require("orchlaunch.ui.fibrous.editors.native")
-    local saved = false
-    local handle
-
-    check("open native with target select", pcall(function()
-        handle = editor.open(nil, function()
-            saved = true
-        end)
-        vim.wait(200)
-        assert(handle and handle.orch, "editor test hooks missing")
-        handle.orch.set("name", "Hello")
-        handle.orch.set("target_choice", "hello")
-        handle.orch.save()
-        vim.wait(100)
-    end))
-
-    check("on_saved fired", saved == true)
-    state.reload()
-    check("target persisted from select", (function()
-        local cfg = state.configuration("Hello")
-        return cfg ~= nil and cfg.target == "hello"
-    end)(), vim.inspect(state.configuration("Hello")))
-end
-
 print(failures == 0 and "\nALL PASS" or ("\n" .. failures .. " FAILURE(S)"))
 if failures > 0 then
     os.exit(1)

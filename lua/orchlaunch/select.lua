@@ -1,10 +1,14 @@
--- OrchLaunch — Selection UI using vim.ui.select.
+-- OrchLaunch — Selection UI.
 --
--- Replaces fibrous-based pickers with vim.ui.select which integrates
--- with telescope, snacks, fzf-lua, dressing, etc.
+-- Pickers that ask the user to choose a configuration, profile, preset,
+-- target, toolchain or tool. The actual rendering is delegated to
+-- `orchlaunch.ui.picker`: a keyboard-driven visual floating list by default
+-- (`ui.picker = "visual"`), or `vim.ui.select` (telescope/snacks/fzf-lua/
+-- dressing) with `ui.picker = "select"`.
 
 local state = require("orchlaunch.state")
 local runner = require("orchlaunch.runner")
+local picker = require("orchlaunch.ui.picker")
 
 local M = {}
 
@@ -36,7 +40,7 @@ function M.select_and_run(opts)
         items[#items + 1] = { name = cfg.name, desc = desc, cfg = cfg }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or ("Select configuration to " .. (opts.mode == "debug" and "debug" or "run") .. ":"),
         format_item = function(item)
             return string.format("%s  [%s]", item.name, item.desc)
@@ -70,7 +74,7 @@ function M.select_active()
         items[#items + 1] = { name = cfg.name, marker = marker }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = "Select active configuration:",
         format_item = function(item)
             return item.marker .. item.name
@@ -109,7 +113,7 @@ function M.select_cmake_target(opts)
         }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or "Select CMake target:",
         format_item = function(item)
             return string.format("%s  (%s)  %s", item.name, item.type, item.path)
@@ -149,7 +153,7 @@ function M.select_toolchain(opts)
         }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or "Select toolchain:",
         format_item = function(item)
             return string.format("%s  [%s]  cmake=%s  c=%s  cxx=%s  dbg=%s",
@@ -203,7 +207,7 @@ function M.select_cmake_profile(opts)
         }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or "Select CMake profile:",
         format_item = function(item)
             local parts = { item.marker .. item.name, "[" .. (item.kind or "profile") .. "]" }
@@ -244,7 +248,7 @@ function M.select_external_tool(opts)
         }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or "Select external tool:",
         format_item = function(item)
             return string.format("%s  %s  (%s)", item.name, item.program, item.cwd or "cwd=workspace")
@@ -285,7 +289,7 @@ function M.select_cmake_preset(opts)
         }
     end
 
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or ("Select " .. opts.kind .. " preset:"),
         format_item = function(item)
             return item.display
@@ -301,7 +305,7 @@ end
 ---@param items table[]
 ---@param opts { prompt?: string, format_item?: fun(item: table): string, on_select: fun(item: table) }
 function M.generic_select(items, opts)
-    vim.ui.select(items, {
+    picker.select(items, {
         prompt = opts.prompt or "Select:",
         format_item = opts.format_item or function(item) return item.name or tostring(item) end,
     }, function(choice)

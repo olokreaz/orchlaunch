@@ -22,7 +22,6 @@ h.check("cmake is checked", names["cmake"] ~= nil)
 h.check("an LLDB adapter is checked", names["LLDB DAP adapter (lldb-dap)"] ~= nil)
 h.check("GDB is checked", names["GDB"] ~= nil)
 h.check("nvim-dap is checked", names["nvim-dap"] ~= nil)
-h.check("fibrous is checked", names["fibrous.nvim"] ~= nil)
 
 -- A PATH presence check must agree with `exepath` for the tools we can verify.
 h.eq("cmake status matches exepath", names["cmake"].ok, vim.fn.exepath("cmake") ~= "")

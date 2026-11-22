@@ -28,10 +28,10 @@ orch.setup({
     silent = true,
     jsonls = false,
     write_schema_ref = true,
-    ui = { backend = "fibrous", edit = { window = "vsplit", fold_others = true }, virtual_text = false },
+    ui = { backend = "buffer", edit = { window = "vsplit", fold_others = true }, virtual_text = false },
 })
 local o = options.get()
-h.eq("user backend is applied", o.ui.backend, "fibrous")
+h.eq("user backend is applied", o.ui.backend, "buffer")
 h.eq("user edit window is applied", o.ui.edit.window, "vsplit")
 h.eq("user fold_others is applied", o.ui.edit.fold_others, true)
 h.eq("user virtual_text is applied", o.ui.virtual_text, false)

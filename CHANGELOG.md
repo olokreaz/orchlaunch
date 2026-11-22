@@ -1,9 +1,29 @@
 # Changelog
 
-All notable changes to OrchLaunch are documented here. No releases have been
-tagged yet; the entries below describe the current, unreleased state.
+All notable changes to OrchLaunch are documented here. The earliest tagged
+release is `v0.1.0`; everything below describes the current, untagged work on
+top of it.
 
 ## [Unreleased]
+
+### Added
+
+- **Keyboard-driven visual picker** — every choice (run configurations, CMake
+  profiles/presets, targets, toolchains, tools, the `<leader>o` menu) now opens
+  a dependency-free floating list (`j`/`k` move, Enter confirms, `Esc`/`q`
+  cancels). `ui.picker = "select"` restores `vim.ui.select`
+  (telescope/snacks/fzf-lua/dressing). `orchlaunch.ui.picker` is the seam a
+  future nui.nvim/nui-components UI will slot into without touching callers.
+
+### Removed
+
+- **The fibrous.nvim UI is gone.** `ui.backend = "fibrous"`, the fibrous
+  browser/forms/dialogs/debugger panel and every fibrous-backed command branch
+  were removed; the buffer UI (plain JSON buffers + `vim.ui.select`) is the only
+  backend now. Old configs setting `ui.backend = "fibrous"` warn and fall back
+  to `"buffer"`. The debugger panel is delegated to nvim-dap-view/nvim-dap-ui.
+  Fibrous-specific tests and the tmux menu/editor functional suites were removed
+  with the code.
 
 ### Fixed
 

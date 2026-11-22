@@ -3,7 +3,7 @@
 -- Diagnostics and debugging surfaces are not reimplemented here: build output
 -- is pushed into the standard quickfix list (read by trouble.nvim, snacks.nvim,
 -- `:copen`, …) and the debugger UI is delegated to nvim-dap-view or nvim-dap-ui
--- when either is installed. The built-in fibrous panel remains the fallback.
+-- when either is installed.
 
 local M = {}
 
@@ -77,8 +77,7 @@ function M.quickfix(title, output, cwd)
 end
 
 --- Opens the best available debugger UI. Returns false when neither
---- nvim-dap-view nor nvim-dap-ui is installed, letting the caller fall back to
---- the built-in fibrous panel.
+--- nvim-dap-view nor nvim-dap-ui is installed.
 --- @return boolean opened
 function M.debugger_ui()
     if vim.fn.exists(":DapViewToggle") == 2 then

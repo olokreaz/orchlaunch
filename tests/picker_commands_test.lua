@@ -40,7 +40,8 @@ local orch = require("orchlaunch")
 local state = require("orchlaunch.state")
 local config = require("orchlaunch.config")
 local root = h.tempdir()
-orch.setup({ root = root, silent = true })
+-- The pickers below follow `ui.picker`; the stub scripts vim.ui.select.
+orch.setup({ root = root, silent = true, ui = { picker = "select" } })
 orch.create_project(root)
 
 local function wait_for_file(path, ms)
@@ -106,7 +107,7 @@ h.eq("picker selection still sets active configuration", require("orchlaunch.act
 reset()
 local lazy_root = h.tempdir()
 vim.cmd("cd " .. vim.fn.fnameescape(lazy_root))
-orch.setup({ root = lazy_root, silent = true })
+orch.setup({ root = lazy_root, silent = true, ui = { picker = "select" } })
 local lazy_marker = lazy_root .. "/lazy-breakpoint.cpp"
 h.write(lazy_marker, "int main() { return 0; }\\n")
 assert(require("orchlaunch.project").create(lazy_root))

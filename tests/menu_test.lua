@@ -35,7 +35,8 @@ h.eq("menu opens no picker without a project", picked_items, nil)
 
 -- ---- project with a configuration and a profile ----------------------------------
 local root = h.tempdir()
-orch.setup({ root = root, silent = true })
+-- The menu picker follows `ui.picker`; the stub below scripts vim.ui.select.
+orch.setup({ root = root, silent = true, ui = { picker = "select" } })
 orch.create_project(root)
 
 state.add_toolchain(

@@ -1,6 +1,5 @@
 -- Regression tests for the medium/low audit fixes: safe persistence, schema
--- validation, sandboxed Lua profiles, preset conditions, async cancel and
--- unique fibrous augroups.
+-- validation, sandboxed Lua profiles, preset conditions and async cancel.
 
 local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
 package.path = here .. "/?.lua;" .. package.path
@@ -11,7 +10,6 @@ local state = require("orchlaunch.state")
 local presets = require("orchlaunch.presets")
 local process = require("orchlaunch.process")
 local runner = require("orchlaunch.runner")
-local util = require("orchlaunch.ui.fibrous.util")
 
 --- @param path string
 --- @param body string
@@ -215,13 +213,5 @@ h.check("cancelled newer configure completion is delivered", vim.wait(3000, func
     return configure_finished
 end), "configure callback timed out")
 h.eq("cancelled newer configure reports failure", configure_ok, false)
-
--- ============================================================================
--- Fibrous augroup isolation
--- ============================================================================
-local first = util.unique_augroup("OrchlaunchTest")
-local second = util.unique_augroup("OrchlaunchTest")
-h.check("unique augroup names differ", first ~= second, first .. " vs " .. second)
-h.check("unique augroup names keep the prefix", first:find("OrchlaunchTest", 1, true) == 1, first)
 
 h.done("hardening regression tests")

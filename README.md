@@ -54,9 +54,14 @@ target discovery — driven from JSON files inside a `.orch` project.
 - **Build diagnostics** — compiler errors go to the standard **quickfix** list,
   so trouble.nvim, snacks.nvim and `:copen` render them; no custom diagnostics
   viewer.
-- **Run/Debug browser** — a [fibrous.nvim](https://github.com/mbrea-c/fibrous.nvim)-based UI
-  for the list, details and every manager, backed by plain JSON on disk.
-  **Now optional** — the new default UI uses plain JSON buffers with `vim.ui.select`.
+- **Keyboard-driven pickers** — every choice (run configurations, CMake
+  profiles/presets, targets, toolchains, tools, the `<leader>o` menu) opens a
+  dependency-free floating list driven by `j`/`k`, Enter and Esc; set
+  `ui.picker = "select"` to route through `vim.ui.select`
+  (telescope/snacks/fzf-lua/dressing) instead.
+- **Buffer-based editing** — the `.orch/*.json` files are edited as **plain
+  JSON buffers** with highlighting, folding and your own plugins; all state is
+  plain JSON on disk.
 - **JSON Schema & validation** — autocompletion, hover docs, and semantic
   validation (unknown targets, missing toolchains, cycles, etc.) via
   `jsonls` (vscode-json-language-server).
@@ -74,8 +79,7 @@ OrchLaunch ships two backends — LLDB (`lldb-dap`/`lldb-vscode`) and GDB
 `lldb-server gdbserver :1234 -- ./prog`, then set `connection = "host:port"`).
 
 - **Debugger UI** — `:OrchLaunchDebugger` opens **nvim-dap-view** (or
-  nvim-dap-ui) when installed; without them it falls back to the built-in
-  fibrous panel with threads, frames, scopes, variables and stepping controls.
+  nvim-dap-ui) when installed; OrchLaunch does not ship its own debugger panel.
 - **Breakpoints** — toggle with `:OrchLaunchToggleBreakpoint`, add a condition
   with `:OrchLaunchBreakpoint <expr>`, a log point with
   `:OrchLaunchLogBreakpoint <msg>`, and manage them all with
@@ -86,7 +90,6 @@ If nvim-dap is not installed, OrchLaunch notifies accordingly.
 ## Requirements
 
 - Neovim ≥ 0.10 (uses `vim.system`, `vim.json`, `vim.fs`)
-- [fibrous.nvim](https://github.com/mbrea-c/fibrous.nvim) (optional — for the classic UI)
 - CMake on `PATH` (or configured per toolchain) for the CMake features
 - Optional: [nvim-dap](https://github.com/mfussenegger/nvim-dap) plus `lldb-dap`
   or `gdb` for debugging
@@ -99,10 +102,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 {
-  "olokreaz/orchlauncher.git",
-  dependencies = {
-    "mbrea-c/fibrous.nvim",  -- optional
-  },
+  "olokreaz/orchlaunch.git",
   config = function()
     require("orchlaunch").setup({ silent = true })
   end,
@@ -117,9 +117,6 @@ cloning or updating it):
 {
   dir = vim.fn.expand("~/.config/nvim/lua/orchlaunch"), -- your local checkout
   name = "orchlaunch",
-  dependencies = {
-    "mbrea-c/fibrous.nvim",  -- optional
-  },
   config = function()
     require("orchlaunch").setup({ silent = true })
   end,
@@ -136,7 +133,8 @@ require("orchlaunch").setup({
   jsonls = true,  -- auto-register JSON Schemas with jsonls (default: true)
   write_schema_ref = false, -- add "$schema" to files on save (default: false)
   ui = {
-    backend = "buffer",  -- "buffer" (default) or "fibrous"
+    backend = "buffer",  -- the only backend; kept for compatibility
+    picker = "visual",   -- "visual" (floating keyboard list) | "select" (vim.ui.select)
     edit = {
       window = "float",  -- "split" | "vsplit" | "float" | "tab"
       fold_others = false,
@@ -154,7 +152,7 @@ require("orchlaunch").setup({
 :OrchLaunch                       " open the Run/Debug browser
 ```
 
-Then, in the browser (fibrous backend) or via `:OrchLaunchSelectConfig` (buffer backend):
+Then, in the browser (`:OrchLaunch` / `:OrchLaunchSelectConfig`):
 
 1. **Toolchains…** — add a toolchain (compiler/cmake/debugger).
 2. **CMake…** — create/select a CMake profile (or **Import** presets).
@@ -425,38 +423,37 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchSelectTool` | Select an external tool |
 | `:OrchLaunchRunHere` | Run the configuration under cursor in `run_configurations.json` |
 
-### Legacy fibrous commands (when using `ui.backend = "fibrous"`)
+### Legacy commands
 
 | Command | Description |
 | --- | --- |
-| `:OrchLaunchEditConfig [name]` | Edit a config with fibrous form |
-| `:OrchLaunchBreakpoints` | Manage breakpoints with fibrous |
+| `:OrchLaunchEditConfig [name]` | Edit a run configuration (opens the JSON buffer) |
 
-## Commands (Buffer UI Default)
+## Commands
 
 | Command | Description |
 | --- | --- |
-| `:OrchLaunch` | Open configurations browser (buffer: vim.ui.select, fibrous: browser) |
+| `:OrchLaunch` | Open configurations browser (vim.ui.select) |
 | `:OrchLaunchSelect [name]` | Set the active configuration |
 | `:OrchLaunchRun [name]` | Run a configuration (active when omitted) |
 | `:OrchLaunchDebug [name]` | Debug a configuration (active when omitted) |
-| `:OrchLaunchDebugger` | Open the debugger UI (dap-view/dap-ui, fibrous fallback) |
+| `:OrchLaunchDebugger` | Open the debugger UI (nvim-dap-view / nvim-dap-ui) |
 | `:OrchLaunchToggleBreakpoint` | Toggle a breakpoint at the cursor |
 | `:OrchLaunchBreakpoint <expr>` | Set a conditional breakpoint at the cursor |
 | `:OrchLaunchLogBreakpoint <msg>` | Set a log point at the cursor |
-| `:OrchLaunchBreakpoints` | Manage breakpoints (buffer edit or fibrous) |
+| `:OrchLaunchBreakpoints` | Manage breakpoints (open `breakpoints.json`) |
 | `:OrchLaunchClearBreakpoints` | Clear all breakpoints |
 | `:OrchLaunchEdit [type]` | Open a configuration file for editing |
 | `:OrchLaunchNew [type]` | Create a new configuration entry |
-| `:OrchLaunchToolchains` | Manage toolchains (buffer: vim.ui.select, fibrous: dialog) |
-| `:OrchLaunchExternalTools` | Manage external tools (buffer: vim.ui.select, fibrous: dialog) |
+| `:OrchLaunchToolchains` | Manage toolchains (vim.ui.select) |
+| `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
-| `:OrchLaunchCMake` | Manage CMake profiles (buffer: vim.ui.select, fibrous: dialog) |
+| `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
 | `:OrchLaunchCMakeProject` | Set the CMake project directory |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
 | `:OrchLaunchRefreshTargets` | Discover CMake targets from an existing build directory (no configure) |
-| `:OrchLaunchTargets` | Browse CMake targets (buffer: vim.ui.select, fibrous: browser) |
+| `:OrchLaunchTargets` | Browse CMake targets (vim.ui.select) |
 | `:OrchLaunchConfigure` | Configure with the active CMake profile |
 | `:OrchLaunchBuild [target]` | Build the project or a single target |
 | `:OrchLaunchRebuild [target]` | Clean and rebuild |
@@ -526,16 +523,7 @@ orchlauncher/
 │   ├── schemas.lua     -- JSON Schema registration for jsonls
 │   ├── debug/          -- DAP glue: backends (lldb, gdb), neutral session,
 │   │                      and server.lua (plugin-managed lldb-server/gdbserver)
-│   └── ui/             -- fibrous.nvim UI (optional)
-│       ├── init.lua    -- shared helpers (notifications, env parsing)
-│       ├── fibrous/    -- renderer glue, forms, browser, editors, debugger
-│       │   ├── form.lua     -- form scaffolding (fields, save, navigation)
-│       │   ├── fields.lua   -- Tab/s field navigation + flash jump
-│       │   ├── list.lua     -- generic list dialog
-│       │   ├── browser.lua  -- Run/Debug configurations browser
-│       │   ├── editors/     -- one module per editor window
-│       │   └── debugger.lua -- debugger panel
-│       └── dialogs/    -- toolchains / external tools specs
+│   └── ui/             -- shared UI helpers (notifications, env parsing)
 ├── schemas/            -- JSON Schemas (draft-07)
 ├── tests/              -- headless test suite
 └── README.md
@@ -563,7 +551,7 @@ Run it through `make test` (it sets `NVIM_APPNAME=orch-test` for you).
 
 Dependencies are looked up in `stdpath("data")/lazy` (and the other standard
 plugin locations); point `ORCHLAUNCH_DEPS` at a directory containing them
-(`fibrous.nvim`, `nvim-dap`, `plenary.nvim`) to override.
+(`nvim-dap`, `plenary.nvim`) to override.
 
 ## License
 

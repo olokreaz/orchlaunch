@@ -106,7 +106,7 @@ end
 ---@field silent? boolean Do not warn when no project is found.
 ---@field jsonls? boolean Enable automatic JSON Schema registration with jsonls (default: true).
 ---@field write_schema_ref? boolean Write $schema reference to files on save (default: false).
----@field ui? { backend?: "buffer" | "fibrous", edit?: table, virtual_text?: boolean }
+---@field ui? { backend?: "buffer", picker?: "visual" | "select", edit?: table, virtual_text?: boolean }
 
 --- Registers commands and loads the project containing `opts.root`
 --- (defaults to the current directory).
@@ -145,20 +145,8 @@ function M.state()
     return state.get()
 end
 
---- Opens the Run/Debug configurations browser (uses configured UI backend).
+--- Opens the Run/Debug configurations browser (vim.ui.select based).
 function M.open()
-    local backend = options.get().ui.backend
-
-    if backend == "fibrous" then
-        local ok, fibrous = pcall(require, "orchlaunch.ui.fibrous.browser")
-        if ok and fibrous then
-            fibrous.open()
-            return
-        end
-        vim.notify("[orchlaunch] fibrous not available, falling back to buffer UI", vim.log.levels.WARN)
-    end
-
-    -- Default: buffer-based browser using vim.ui.select
     select.select_and_run({ mode = "run" })
 end
 

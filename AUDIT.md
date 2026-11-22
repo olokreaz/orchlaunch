@@ -6,6 +6,10 @@
 - Date: 2026-10-23
 - Scope: `lua/orchlaunch/**`, CMake preset handling, run/debug dispatch, DAP
   backends, fibrous UI, persistence, breakpoints, integrations and tests.
+- Note (2026-11-22): the fibrous.nvim UI was removed entirely (buffer UI is the
+  only backend). Entries below that reference `ui/fibrous/*`, `ui/dialogs/*` or
+  the fibrous tests describe the codebase as audited on 2026-10-23; the fixes
+  themselves remain valid.
 - P1-P3 were supplied with the follow-up task: preserve hand edits (P1), survive
   malformed JSON (P2) and report missing executables without a Lua traceback
   (P3). P4/P5 were not supplied. P1-P3 are covered by the fixes below.

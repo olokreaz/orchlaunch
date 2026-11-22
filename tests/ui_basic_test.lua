@@ -30,23 +30,6 @@ local modules = {
     "orchlaunch.breakpoints",
     "orchlaunch.debug",
     "orchlaunch.ui",
-    "orchlaunch.ui.fibrous.util",
-    "orchlaunch.ui.fibrous.fields",
-    "orchlaunch.ui.fibrous.form",
-    "orchlaunch.ui.fibrous.list",
-    "orchlaunch.ui.fibrous.browser",
-    "orchlaunch.ui.fibrous.debugger",
-    "orchlaunch.ui.fibrous.breakpoints",
-    "orchlaunch.ui.fibrous.cmake_profile",
-    "orchlaunch.ui.fibrous.cmake_profiles",
-    "orchlaunch.ui.fibrous.editors.native",
-    "orchlaunch.ui.fibrous.editors.remote",
-    "orchlaunch.ui.fibrous.editors.compound",
-    "orchlaunch.ui.fibrous.editors.external_tool",
-    "orchlaunch.ui.fibrous.editors.toolchain",
-    "orchlaunch.ui.fibrous.editors.cmake_project",
-    "orchlaunch.ui.dialogs.toolchains",
-    "orchlaunch.ui.dialogs.external_tools",
 }
 
 for _, module in ipairs(modules) do

@@ -14,6 +14,8 @@ local registered = false
 --- @param level? integer
 local notify = require("orchlaunch.notify").notify
 
+local picker = require("orchlaunch.ui.picker")
+
 --- @return string[]
 local function configuration_names()
     local state = require("orchlaunch.state")
@@ -120,33 +122,11 @@ local function resolve_name(arg)
     return first and first.name
 end
 
---- Determines the UI backend to use.
---- @return "buffer" | "fibrous"
-local function get_ui_backend()
-    return require("orchlaunch.options").get().ui.backend
-end
-
 function M.register()
     if registered then
         return
     end
     registered = true
-
-    -- Opt-in: open the debugger panel automatically when a debug session starts.
-    vim.api.nvim_create_autocmd("User", {
-        group = vim.api.nvim_create_augroup("OrchLaunchDebugger", { clear = true }),
-        pattern = "OrchLaunchDebugStarted",
-        callback = function()
-            if vim.g.orchlaunch_auto_debug_ui == true then
-                local backend = get_ui_backend()
-                if backend == "fibrous" then
-                    require("orchlaunch.ui.fibrous.debugger").open()
-                else
-                    notify("debugger UI requires fibrous backend", WARN)
-                end
-            end
-        end,
-    })
 
     -- =========================================================================
     -- Core project commands
@@ -154,12 +134,7 @@ function M.register()
 
     vim.api.nvim_create_user_command("OrchLaunch", function()
         if not ensure_loaded() then return end
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.fibrous.browser").open()
-        else
-            require("orchlaunch.select").select_and_run({ mode = "run" })
-        end
+        require("orchlaunch.select").select_and_run({ mode = "run" })
     end, { desc = "Open the OrchLaunch Run/Debug configurations browser" })
 
     vim.api.nvim_create_user_command("OrchLaunchCreateProject", function(args)
@@ -294,7 +269,7 @@ function M.register()
         elseif arg ~= "" then
             notify(("unknown type %q; expected one of: %s"):format(arg, table.concat(types, ", ")), WARN)
         else
-            vim.ui.select(types, { prompt = "Create new:" }, function(choice)
+            picker.select(types, { prompt = "Create new:" }, function(choice)
                 if choice then require("orchlaunch").new(choice) end
             end)
         end
@@ -307,27 +282,8 @@ function M.register()
     })
 
     -- =========================================================================
-    -- Legacy fibrous-based editing (kept for compatibility when using fibrous backend)
+    -- Configuration editing
     -- =========================================================================
-
-    local function edit_configuration_fibrous(name)
-        local state = require("orchlaunch.state")
-        local cfg = state.configuration(name)
-        if not cfg then
-            notify(("configuration not found: %s"):format(name), ERROR)
-            return
-        end
-
-        if cfg.type == "native" then
-            require("orchlaunch.ui.fibrous.editors.native").open(cfg)
-        elseif cfg.type == "remote-debug" then
-            require("orchlaunch.ui.fibrous.editors.remote").open(cfg)
-        elseif cfg.type == "compound" then
-            require("orchlaunch.ui.fibrous.editors.compound").open(cfg)
-        else
-            notify(("cannot edit unknown configuration type: %s"):format(cfg.type), ERROR)
-        end
-    end
 
     vim.api.nvim_create_user_command("OrchLaunchEditConfig", function(args)
         if not ensure_loaded() then return end
@@ -336,16 +292,10 @@ function M.register()
             notify("no run configurations defined", WARN)
             return
         end
-
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            edit_configuration_fibrous(name)
-        else
-            require("orchlaunch").edit("run_configurations", name)
-        end
+        require("orchlaunch").edit("run_configurations", name)
     end, {
         nargs = "?",
-        desc = "Edit a run configuration (legacy fibrous editor)",
+        desc = "Edit a run configuration",
         complete = function() return configuration_names() end,
     })
 
@@ -356,12 +306,7 @@ function M.register()
     vim.api.nvim_create_user_command("OrchLaunchDebugger", function()
         local opened = require("orchlaunch.integrations").debugger_ui()
         if not opened then
-            local backend = get_ui_backend()
-            if backend == "fibrous" then
-                require("orchlaunch.ui.fibrous.debugger").open()
-            else
-                notify("debugger UI requires fibrous backend", WARN)
-            end
+            notify("debugger UI requires nvim-dap-view or nvim-dap-ui", WARN)
         end
     end, { desc = "Toggle the debugger UI" })
 
@@ -423,12 +368,7 @@ function M.register()
 
     vim.api.nvim_create_user_command("OrchLaunchBreakpoints", function()
         ensure_loaded()
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.fibrous.breakpoints").open()
-        else
-            require("orchlaunch").edit("breakpoints")
-        end
+        require("orchlaunch").edit("breakpoints")
     end, { desc = "Manage breakpoints" })
 
     -- =========================================================================
@@ -463,35 +403,25 @@ function M.register()
     end, { desc = "Check external tools and integrations" })
 
     -- =========================================================================
-    -- Toolchain / External Tools / CMake (fibrous or vim.ui.select)
+    -- Toolchain / External Tools / CMake (vim.ui.select)
     -- =========================================================================
 
     local function open_toolchains()
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.dialogs.toolchains").open()
-        else
-            require("orchlaunch.select").select_toolchain({
-                prompt = "Edit which toolchain?",
-                on_select = function(tc)
-                    require("orchlaunch").edit("toolchain", tc.name)
-                end,
-            })
-        end
+        require("orchlaunch.select").select_toolchain({
+            prompt = "Edit which toolchain?",
+            on_select = function(tc)
+                require("orchlaunch").edit("toolchain", tc.name)
+            end,
+        })
     end
 
     local function open_external_tools()
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.dialogs.external_tools").open()
-        else
-            require("orchlaunch.select").select_external_tool({
-                prompt = "Edit which external tool?",
-                on_select = function(t)
-                    require("orchlaunch").edit("external_tools", t.name)
-                end,
-            })
-        end
+        require("orchlaunch.select").select_external_tool({
+            prompt = "Edit which external tool?",
+            on_select = function(t)
+                require("orchlaunch").edit("external_tools", t.name)
+            end,
+        })
     end
 
     vim.api.nvim_create_user_command("OrchLaunchToolchains", function()
@@ -510,27 +440,17 @@ function M.register()
 
     vim.api.nvim_create_user_command("OrchLaunchCMake", function()
         if not ensure_loaded() then return end
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.fibrous.cmake_profiles").open()
-        else
-            require("orchlaunch.select").select_cmake_profile({
-                prompt = "Edit which CMake profile?",
-                on_select = function(p)
-                    require("orchlaunch").edit("cmake_settings", p.name)
-                end,
-            })
-        end
+        require("orchlaunch.select").select_cmake_profile({
+            prompt = "Edit which CMake profile?",
+            on_select = function(p)
+                require("orchlaunch").edit("cmake_settings", p.name)
+            end,
+        })
     end, { desc = "Manage CMake profiles" })
 
     vim.api.nvim_create_user_command("OrchLaunchCMakeProject", function()
         if not ensure_loaded() then return end
-        local backend = get_ui_backend()
-        if backend == "fibrous" then
-            require("orchlaunch.ui.fibrous.editors.cmake_project").open()
-        else
-            require("orchlaunch").edit("cmake_settings")
-        end
+        require("orchlaunch").edit("cmake_settings")
     end, { desc = "Set the CMake project directory" })
 
     vim.api.nvim_create_user_command("OrchLaunchImportCMakePresets", function()
@@ -611,14 +531,9 @@ function M.register()
 
     vim.api.nvim_create_user_command("OrchLaunchTargets", function()
         if ensure_loaded() then
-            local backend = get_ui_backend()
-            if backend == "fibrous" then
-                require("orchlaunch.ui.fibrous.targets").open()
-            else
-                require("orchlaunch.select").select_cmake_target({
-                    on_select = function(t) vim.notify("Selected target: " .. t.name) end
-                })
-            end
+            require("orchlaunch.select").select_cmake_target({
+                on_select = function(t) vim.notify("Selected target: " .. t.name) end
+            })
         end
     end, { desc = "Browse CMake targets" })
 

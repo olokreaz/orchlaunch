@@ -1,8 +1,7 @@
 -- OrchLaunch — shared UI helpers.
 --
 -- These are the UI-agnostic pieces every screen relies on: notifications, the
--- text <-> value parsers used by the editors and a tiny theme shim. The widgets
--- themselves live in `orchlaunch.ui.fibrous`.
+-- text <-> value parsers used by the editors and a tiny theme shim.
 
 local M = {}
 

@@ -27,7 +27,7 @@ fixture:
 lint:
 	stylua --check --config-path .stylua.toml tests/minimal_init.lua
 	luacheck lua tests --globals vim --no-max-line-length --no-unused --no-redefined --no-unused-args
-	bash -n tests/run.sh tests/func/run.sh tests/tmux_helper.sh
+	bash -n tests/run.sh tests/func/native_debug_run.sh tests/tmux_helper.sh
 
 test:
 	./tests/run.sh
@@ -35,6 +35,4 @@ test:
 e2e:
 	$(MAKE) fixture
 	./tests/run.sh
-	./tests/func/run.sh
 	./tests/func/native_debug_run.sh
-	./tests/func/menu_run.sh

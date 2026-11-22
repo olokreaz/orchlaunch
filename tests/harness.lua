@@ -27,16 +27,6 @@ deps_roots[#deps_roots + 1] = vim.fn.stdpath("data") .. "/lazy"
 deps_roots[#deps_roots + 1] = vim.fn.stdpath("data") .. "/site/pack/deps/start"
 deps_roots[#deps_roots + 1] = vim.fn.stdpath("data") .. "/site/pack/core/opt"
 
-for _, name in ipairs({ "fibrous.nvim" }) do
-    for _, deps in ipairs(deps_roots) do
-        local path = deps .. "/" .. name
-        if vim.fn.isdirectory(path) == 1 then
-            vim.opt.rtp:append(path)
-            break
-        end
-    end
-end
-
 local M = {}
 
 M.failures = 0
