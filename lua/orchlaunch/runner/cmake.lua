@@ -229,6 +229,9 @@ function M.configure_async(cb)
     run_cmake_spec_async("configure", cmake.configure_spec(), function(ok)
         if ok then
             notify("CMake configure finished")
+            -- Configure regenerates the File API replies; let integrations
+            -- (clangd sync, ...) pick up the fresh compile commands.
+            vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
         end
         if cb then
             cb(ok)

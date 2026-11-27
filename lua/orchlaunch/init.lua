@@ -99,6 +99,34 @@ local function install_autocmds()
             end)
         end,
     })
+
+    -- After a CMake configure/load, keep clangd's compile commands in sync
+    -- (CLion-style reindex; no-op when clangd is not in use).
+    vim.api.nvim_create_autocmd("User", {
+        group = group,
+        pattern = "OrchLaunchCMakeSynced",
+        callback = function()
+            pcall(function()
+                require("orchlaunch.clangd").sync()
+            end)
+        end,
+    })
+
+    -- clangd started by anything else still gets the project's compile
+    -- commands, so the first parse is already correct.
+    vim.api.nvim_create_autocmd("LspAttach", {
+        group = group,
+        callback = function(args)
+            local client = vim.lsp.get_client_by_id(args.data.client_id)
+            if client and client.name == "clangd" then
+                vim.schedule(function()
+                    pcall(function()
+                        require("orchlaunch.clangd").push(client)
+                    end)
+                end)
+            end
+        end,
+    })
 end
 
 ---@class OrchSetupOptions

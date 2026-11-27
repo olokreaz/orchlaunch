@@ -8,6 +8,20 @@ top of it.
 
 ### Added
 
+- **clangd integration (CLion-style indexing)** — the CMake File API compile
+  commands are fed to clangd through the LSP `compilationDatabaseChanges`
+  extension, so the project is indexable with or without a
+  `compile_commands.json`. `:OrchLaunchClangd` (re)starts clangd with the
+  commands baked into `initializationOptions`; after
+  `:OrchLaunchLoadCMake` / `:OrchLaunchRefreshTargets` / a successful
+  `:OrchLaunchConfigure` the `OrchLaunchCMakeSynced` user event restarts
+  clangd when the commands changed (per-profile `clangd_sync` option); an
+  `LspAttach` hook pushes the commands live via `workspace/didChangeConfiguration`
+  to clangd started by anything else. Commands come from the exact
+  `compile_commands.json` when present, otherwise reconstructed from the
+  `codemodel-v2` compile groups + `toolchains-v1` compiler paths (implicit
+  sysroot includes for cross toolchains).
+
 - **Keyboard-driven visual picker** — every choice (run configurations, CMake
   profiles/presets, targets, toolchains, tools, the `<leader>o` menu) now opens
   a dependency-free floating list (`j`/`k` move, Enter confirms, `Esc`/`q`

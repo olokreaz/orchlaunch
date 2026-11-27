@@ -16,6 +16,12 @@ local M = {}
 local WARN = vim.log.levels.WARN
 local ERROR = vim.log.levels.ERROR
 
+--- Fires the `OrchLaunchCMakeSynced` user event so integrations (clangd sync,
+--- ...) can react to a fresh File API reply.
+local function notify_cmake_synced()
+    vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
+end
+
 --- Creates a native run configuration for *every* CMake target that does not
 --- have one yet, whatever its type (executables, static/shared/module/object/
 --- interface libraries, custom targets). Executables carry the target name in
@@ -91,6 +97,7 @@ function M.load_cmake()
             created
         )
     )
+    notify_cmake_synced()
     return targets
 end
 
@@ -146,6 +153,7 @@ function M.load_cmake_async(cb)
                 created
             )
         )
+        notify_cmake_synced()
         cb(targets, created, result)
     end)
 
@@ -183,6 +191,7 @@ function M.refresh_cmake()
         )
     )
 
+    notify_cmake_synced()
     return targets
 end
 

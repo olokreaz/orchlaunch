@@ -471,6 +471,11 @@ function M.register()
         require("orchlaunch.runner").refresh_cmake()
     end, { desc = "Discover CMake targets from an existing build directory (no configure)" })
 
+    vim.api.nvim_create_user_command("OrchLaunchClangd", function()
+        if not ensure_loaded() then return end
+        require("orchlaunch.clangd").restart({ force = true })
+    end, { desc = "(Re)start clangd with the CMake File API compile commands" })
+
     vim.api.nvim_create_user_command("OrchLaunchConfigure", function()
         if ensure_loaded() then
             require("orchlaunch.runner").configure_async()

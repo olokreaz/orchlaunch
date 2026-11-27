@@ -93,6 +93,13 @@ name; never duplicates compiler paths.
 A legacy flat `cmake` object (the single-settings form, without `profiles`) is
 read as one profile named `Default`, so existing projects keep working.
 
+Profile fields: `name`, `kind` (`configure`/`build` for imported preset
+profiles), `toolchain`, `configure_preset` / `build_preset` / `test_preset`,
+`generator`, `build_type`, `build_dir`, `install_dir`, `configure_args`,
+`build_args`, `install_args`, `definitions`, `environment` and `clangd_sync`
+(restart clangd with fresh compile commands after configure/load; see
+[clangd integration](#clangd-integration); default `true`).
+
 ### The CMake project — `cmake.source_dir`
 
 `source_dir` is project-wide (not per profile) and names the **CMake project**:
@@ -194,6 +201,40 @@ configuration executes its build steps and nothing else. Existing configurations
 touched — a configuration created by hand before the File API is parsed
 keeps its runtime and executable — and each new configuration is saved
 immediately, so this is safe to run repeatedly.
+
+### clangd integration
+
+OrchLaunch feeds the CMake compile commands to clangd through the LSP
+`compilationDatabaseChanges` extension (https://clangd.llvm.org/extensions), so
+the project is indexed with CLion-like behaviour: **with or without a
+`compile_commands.json` on disk**, and it follows CMake reconfigures.
+
+- `:OrchLaunchClangd` — (re)starts clangd with the current compile commands
+  baked into `initializationOptions.compilationDatabaseChanges`. The restarted
+  client keeps the user's clangd configuration (cmd, capabilities, settings)
+  from nvim-lspconfig / mason-lspconfig / LazyVim.
+- After `:OrchLaunchLoadCMake`, `:OrchLaunchRefreshTargets` or a successful
+  `:OrchLaunchConfigure`, the plugin fires the `User OrchLaunchCMakeSynced`
+  event and clangd is restarted automatically — but only when the commands
+  actually changed. Set `"clangd_sync": false` in a CMake profile to disable.
+- When clangd is started by anything else (e.g. you just open a `.cpp` file),
+  the `LspAttach` hook pushes the current commands live via
+  `workspace/didChangeConfiguration`, so even the first parse is correct.
+
+Where do the commands come from?
+
+1. The exact `compile_commands.json` in the build directory, when present
+   (`CMAKE_EXPORT_COMPILE_COMMANDS`). This is clangd's native format, used
+   verbatim.
+2. Otherwise they are reconstructed from the CMake File API replies the plugin
+   already reads: `codemodel-v2` compile groups (compiler fragments, defines,
+   includes, language standard) plus the `toolchains-v1` compiler paths. For
+   cross toolchains the toolchain's implicit include directories (the sysroot
+   headers) are added as `-isystem`, which is what makes a buildroot-style
+   toolchain indexable from the host. Reconstructed commands use the compiler
+   recorded by CMake, the CMake cache, or `cc`/`c++` on `PATH`.
+
+Both paths are exercised by `tests/clangd_compile_commands_test.lua`.
 
 ### Building and running targets
 
@@ -531,6 +572,8 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchCMakeProject` | Set the CMake project directory (`cmake.source_dir`) |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
+| `:OrchLaunchRefreshTargets` | Discover targets from an existing build directory (no configure) |
+| `:OrchLaunchClangd` | (Re)start clangd with the CMake File API compile commands |
 | `:OrchLaunchTargets` | Browse CMake targets |
 | `:OrchLaunchConfigure` | Configure with the active CMake profile |
 | `:OrchLaunchBuild [target]` | Build the project or a single target |
@@ -669,6 +712,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchCMakeProject` — set CMake project directory (cmake.source_dir)
 - `:OrchLaunchImportCMakePresets` — import CMake presets as disabled profiles
 - `:OrchLaunchLoadCMake` — configure and load CMake targets
+- `:OrchLaunchClangd` — (re)start clangd with the CMake File API compile commands
 - `:OrchLaunchTargets` — browse CMake targets
 - `:OrchLaunchConfigure` / `:OrchLaunchBuild [target]` / `:OrchLaunchRebuild [target]` — configure and build
 - `:OrchLaunchClean` / `:OrchLaunchInstall [target]` / `:OrchLaunchTest` — clean, install and CTest

@@ -430,7 +430,9 @@ local function newest_file(pattern)
     return best
 end
 
---- Requests a codemodel reply from the File API on the next configure.
+--- Requests codemodel and toolchains replies from the File API on the next
+--- configure. The toolchains reply carries the compiler paths used to
+--- reconstruct compile commands for clangd.
 ---@param binary_dir string
 function M.prepare_file_api(binary_dir)
     local query_dir = vim.fs.joinpath(binary_dir, ".cmake", "api", "v1", "query", FILE_API_CLIENT)
@@ -439,6 +441,11 @@ function M.prepare_file_api(binary_dir)
     local query = vim.fs.joinpath(query_dir, "codemodel-v2")
     if vim.fn.filereadable(query) == 0 then
         vim.fn.writefile({}, query)
+    end
+
+    local toolchains = vim.fs.joinpath(query_dir, "toolchains-v1")
+    if vim.fn.filereadable(toolchains) == 0 then
+        vim.fn.writefile({}, toolchains)
     end
 end
 
@@ -484,27 +491,34 @@ function M.runtime_for(target_type)
     return runtime ~= "" and runtime or "unknown"
 end
 
---- Locates the codemodel reference inside a File API index reply. Client
+--- Locates an object reference inside a File API index reply. Client
 --- queries nest their objects under the client name, so look there too.
 ---@param index table?
+---@param key string Object kind key, e.g. `codemodel-v2` or `toolchains-v1`.
 ---@return table?
-local function find_codemodel_ref(index)
+local function find_file_api_ref(index, key)
     local reply = index and index.reply
     if type(reply) ~= "table" then
         return nil
     end
 
-    if type(reply["codemodel-v2"]) == "table" then
-        return reply["codemodel-v2"]
+    if type(reply[key]) == "table" then
+        return reply[key]
     end
 
     for _, value in pairs(reply) do
-        if type(value) == "table" and type(value["codemodel-v2"]) == "table" then
-            return value["codemodel-v2"]
+        if type(value) == "table" and type(value[key]) == "table" then
+            return value[key]
         end
     end
 
     return nil
+end
+
+---@param index table?
+---@return table?
+local function find_codemodel_ref(index)
+    return find_file_api_ref(index, "codemodel-v2")
 end
 
 --- Reads targets from the last File API codemodel reply.
@@ -723,6 +737,385 @@ function M.target(name)
         end
     end
     return nil
+end
+
+-- ============================================================================
+-- File API — compile commands (clangd)
+-- ============================================================================
+
+--- Splits a shell-formatted command line into arguments.
+---
+--- CMake encodes compile command fragments in the build system's native shell
+--- format: single/double quotes, backslash escapes and, for Ninja, `$`-escapes
+--- (`$ ` = space, `$$` = `$`, `$\n` = line continuation). A backslash followed
+--- by a newline is a Make line continuation and is dropped.
+---@param text string
+---@return string[]
+function M.split_shell(text)
+    local tokens, current, quote = {}, {}, nil
+    local i, n = 1, #text
+    while i <= n do
+        local ch = text:sub(i, i)
+        if quote == "'" then
+            if ch == "'" then
+                quote = nil
+            else
+                current[#current + 1] = ch
+            end
+            i = i + 1
+        elseif quote == '"' then
+            if ch == '"' then
+                quote = nil
+                i = i + 1
+            elseif ch == "\\" and i < n then
+                current[#current + 1] = text:sub(i + 1, i + 1)
+                i = i + 2
+            else
+                current[#current + 1] = ch
+                i = i + 1
+            end
+        elseif ch == "'" or ch == '"' then
+            quote = ch
+            i = i + 1
+        elseif ch == "\\" and i < n then
+            local escaped = text:sub(i + 1, i + 1)
+            if escaped == "\n" then
+                -- Make line continuation: it separates tokens like whitespace.
+                if #current > 0 then
+                    tokens[#tokens + 1] = table.concat(current)
+                    current = {}
+                end
+            else
+                current[#current + 1] = escaped
+            end
+            i = i + 2
+        elseif ch == "$" then
+            local escaped = text:sub(i + 1, i + 1)
+            if escaped == " " then
+                current[#current + 1] = " "
+                i = i + 2
+            elseif escaped == "$" then
+                current[#current + 1] = "$"
+                i = i + 2
+            elseif escaped == "\n" then
+                i = i + 2
+            else
+                current[#current + 1] = "$"
+                i = i + 1
+            end
+        elseif ch == " " or ch == "\t" or ch == "\n" then
+            if #current > 0 then
+                tokens[#tokens + 1] = table.concat(current)
+                current = {}
+            end
+            i = i + 1
+        else
+            current[#current + 1] = ch
+            i = i + 1
+        end
+    end
+    if #current > 0 then
+        tokens[#tokens + 1] = table.concat(current)
+    end
+    return tokens
+end
+
+--- Reads the File API `toolchains-v1` reply: compiler paths and implicit
+--- include directories per language. The implicit directories matter for
+--- cross toolchains, whose sysroot headers clangd would otherwise never see.
+---@return table<string, string>? compilers Language -> compiler path.
+---@return table<string, string[]>? implicit_includes Language -> dirs.
+local function read_toolchains()
+    local reply_dir = vim.fs.joinpath(M.binary_dir(), ".cmake", "api", "v1", "reply")
+    local index = read_json_file(newest_file(vim.fs.joinpath(reply_dir, "index-*.json")))
+    local reference = find_file_api_ref(index, "toolchains-v1")
+    if type(reference) ~= "table" or type(reference.jsonFile) ~= "string" then
+        return nil, nil
+    end
+
+    local data = read_json_file(vim.fs.joinpath(reply_dir, reference.jsonFile))
+    if not data or type(data.toolchains) ~= "table" then
+        return nil, nil
+    end
+
+    local compilers, implicit = {}, {}
+    for _, toolchain in ipairs(data.toolchains) do
+        if type(toolchain) == "table" and type(toolchain.language) == "string" then
+            local compiler = toolchain.compiler
+            if type(compiler) == "table" and type(compiler.path) == "string" then
+                compilers[toolchain.language] = compiler.path
+                if type(compiler.implicit) == "table" and type(compiler.implicit.includeDirectories) == "table" then
+                    local dirs = {}
+                    for _, dir in ipairs(compiler.implicit.includeDirectories) do
+                        if type(dir) == "string" then
+                            dirs[#dirs + 1] = dir
+                        end
+                    end
+                    implicit[toolchain.language] = dirs
+                end
+            end
+        end
+    end
+
+    return next(compilers) and compilers or nil, next(implicit) and implicit or nil
+end
+
+--- Falls back to the compiler recorded in the CMake cache when the File API
+--- toolchains reply is unavailable (e.g. the project was configured before
+--- OrchLaunch started querying toolchains).
+---@param language string
+---@return string?
+local function cached_compiler(language)
+    local cache_path = vim.fs.joinpath(M.binary_dir(), "CMakeCache.txt")
+    local file = io.open(cache_path, "r")
+    if not file then
+        return nil
+    end
+
+    local pattern = ("^CMAKE_%s_COMPILER:[^=]*=(.*)$"):format(language:upper())
+    for line in file:lines() do
+        local path = line:match(pattern)
+        if path and path ~= "" then
+            file:close()
+            return path
+        end
+    end
+    file:close()
+    return nil
+end
+
+--- Resolves an absolute include directory recorded in the codemodel.
+---
+--- Include paths are absolute as CMake resolved them at configure time; when
+--- the project (or its build tree) is later moved, they point nowhere. Re-root
+--- a missing path onto the current source/build directory by matching the
+--- known root name, so a relocated project stays indexable from the stale
+--- File API reply until it is reconfigured.
+---@param path string
+---@return string
+local function resolve_include_path(path)
+    local normalized = vim.fs.normalize(path)
+    if vim.fn.isdirectory(normalized) == 1 or vim.fn.filereadable(normalized) == 1 then
+        return normalized
+    end
+
+    local function rebase(old_root_name, new_root)
+        local marker = "/" .. old_root_name .. "/"
+        local pos = normalized:find(marker, 1, true)
+        if pos then
+            local rebased = vim.fs.joinpath(new_root, normalized:sub(pos + #marker))
+            if vim.fn.isdirectory(rebased) == 1 then
+                return rebased
+            end
+        end
+        return nil
+    end
+
+    local source_dir = M.source_dir()
+    local binary_dir = M.binary_dir()
+    local rebased = rebase(vim.fs.basename(source_dir), source_dir)
+        or rebase(vim.fs.basename(binary_dir), binary_dir)
+    if rebased then
+        return rebased
+    end
+    return normalized
+end
+
+--- Resolves a codemodel source path to the absolute path clangd will see.
+---@param path string
+---@return string
+local function resolve_source_path(path)
+    if config.is_absolute(path) then
+        return resolve_include_path(path)
+    end
+    return vim.fs.normalize(vim.fs.joinpath(M.source_dir(), path))
+end
+
+--- Builds `compilationDatabaseChanges` entries for one codemodel target.
+---
+--- Handles both codemodel shapes: modern `sources` (CMake 4.x) and the older
+--- `fileSets` with `kind == "compile"`. Files map to their compile group
+--- through a 0-based `compileGroupIndex`; the group supplies the compiler
+--- fragments, defines, includes and language.
+---@param target table
+---@param compilers table<string, string>
+---@param implicit table<string, string[]>
+---@param out table<string, {workingDirectory: string, compilationCommand: string[]}>
+local function collect_target_commands(target, compilers, implicit, out)
+    local files = {}
+    if type(target.sources) == "table" and #target.sources > 0 then
+        for _, source in ipairs(target.sources) do
+            if type(source) == "table" and type(source.path) == "string" then
+                files[#files + 1] = {
+                    path = source.path,
+                    group_index = type(source.compileGroupIndex) == "number" and source.compileGroupIndex or nil,
+                }
+            end
+        end
+    elseif type(target.fileSets) == "table" then
+        for _, file_set in ipairs(target.fileSets) do
+            if type(file_set) == "table" and file_set.kind == "compile" and type(file_set.files) == "table" then
+                for _, file in ipairs(file_set.files) do
+                    if type(file) == "table" and type(file.source) == "string" then
+                        files[#files + 1] = {
+                            path = file.source,
+                            group_index = type(file.compileGroupIndex) == "number" and file.compileGroupIndex or nil,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if #files == 0 or type(target.compileGroups) ~= "table" then
+        return
+    end
+
+    local groups = target.compileGroups
+    for _, file in ipairs(files) do
+        local group = file.group_index and groups[file.group_index + 1] or nil
+        if type(group) ~= "table" then
+            group = groups[1]
+        end
+        if type(group) == "table" then
+            local language = type(group.language) == "string" and group.language or "CXX"
+            local compiler = compilers[language] or cached_compiler(language) or (language == "C" and "cc" or "c++")
+            local source_path = resolve_source_path(file.path)
+
+            local argv = { compiler }
+            if type(group.defines) == "table" then
+                for _, definition in ipairs(group.defines) do
+                    if type(definition) == "table" and type(definition.define) == "string" then
+                        argv[#argv + 1] = "-D" .. definition.define
+                    end
+                end
+            end
+            if type(group.includes) == "table" then
+                for _, include in ipairs(group.includes) do
+                    if type(include) == "table" and type(include.path) == "string" then
+                        argv[#argv + 1] = include.isSystem and "-isystem" or "-I"
+                        -- Rebase stale absolute dirs onto the current source/
+                        -- build root (project moved since configure).
+                        argv[#argv + 1] = resolve_include_path(include.path)
+                    end
+                end
+            end
+            -- Implicit toolchain includes (e.g. a cross sysroot) come after the
+            -- project includes so the project's own `-I` directories win.
+            for _, dir in ipairs(implicit[language] or {}) do
+                local resolved = resolve_include_path(dir)
+                if vim.fn.isdirectory(resolved) == 1 then
+                    argv[#argv + 1] = "-isystem"
+                    argv[#argv + 1] = resolved
+                end
+            end
+            if type(group.compileCommandFragments) == "table" then
+                for _, fragment in ipairs(group.compileCommandFragments) do
+                    if type(fragment) == "table" and type(fragment.fragment) == "string" then
+                        for _, argument in ipairs(M.split_shell(fragment.fragment)) do
+                            argv[#argv + 1] = argument
+                        end
+                    end
+                end
+            end
+            argv[#argv + 1] = source_path
+
+            -- Skip generated translation units that are not on disk yet (they
+            -- are produced at build time, e.g. wayland-scanner output): their
+            -- keys cannot match a file clangd would open.
+            if vim.fn.filereadable(source_path) == 1 then
+                out[source_path] = {
+                    workingDirectory = M.binary_dir(),
+                    compilationCommand = argv,
+                }
+            end
+        end
+    end
+end
+
+--- Reads the project's compile commands in clangd's `compilationDatabaseChanges`
+--- format: absolute file path -> `{ workingDirectory, compilationCommand }`.
+---
+--- Prefers the exact `compile_commands.json` generated by CMake when one
+--- exists in the build directory; otherwise the commands are reconstructed
+--- from the File API codemodel (compile groups, defines, includes and the
+--- toolchains compiler), so the project is indexable even when
+--- `CMAKE_EXPORT_COMPILE_COMMANDS` was never enabled.
+---@return table<string, {workingDirectory: string, compilationCommand: string[]}>?
+function M.read_compile_commands()
+    local binary_dir = M.binary_dir()
+
+    local database = vim.fs.joinpath(binary_dir, "compile_commands.json")
+    if vim.fn.filereadable(database) == 1 then
+        local entries = read_json_file(database)
+        if type(entries) == "table" then
+            local commands = {}
+            for _, entry in ipairs(entries) do
+                if type(entry) == "table" and type(entry.file) == "string" then
+                    local argv = entry.arguments
+                    if type(argv) ~= "table" then
+                        argv = type(entry.command) == "string" and M.split_shell(entry.command) or nil
+                    end
+                    local file = entry.file
+                    if not config.is_absolute(file) and type(entry.directory) == "string" then
+                        file = vim.fs.joinpath(entry.directory, file)
+                    end
+                    file = vim.fs.normalize(file)
+                    -- A compilation database from a moved/renamed project has
+                    -- entries whose translation units are gone from disk; their
+                    -- keys would never match a file clangd opens, so they would
+                    -- be silently ignored and clangd would fall back to
+                    -- heuristics. Drop them: a stale database degrades to "no
+                    -- commands" instead of pretending it is usable.
+                    if vim.fn.filereadable(file) == 1 then
+                        commands[file] = {
+                            workingDirectory = type(entry.directory) == "string" and entry.directory or binary_dir,
+                            compilationCommand = argv or {},
+                        }
+                    end
+                end
+            end
+            if next(commands) then
+                return commands
+            end
+        end
+    end
+
+    local reply_dir = vim.fs.joinpath(binary_dir, ".cmake", "api", "v1", "reply")
+    if vim.fn.isdirectory(reply_dir) == 0 then
+        return nil
+    end
+
+    local index = read_json_file(newest_file(vim.fs.joinpath(reply_dir, "index-*.json")))
+    local codemodel_ref = find_codemodel_ref(index)
+    if type(codemodel_ref) ~= "table" or type(codemodel_ref.jsonFile) ~= "string" then
+        return nil
+    end
+
+    local codemodel = read_json_file(vim.fs.joinpath(reply_dir, codemodel_ref.jsonFile))
+    if not codemodel or type(codemodel.configurations) ~= "table" then
+        return nil
+    end
+
+    local compilers, implicit = read_toolchains()
+    compilers = compilers or {}
+    implicit = implicit or {}
+
+    local commands = {}
+    for _, configuration in ipairs(codemodel.configurations) do
+        if type(configuration) == "table" and type(configuration.targets) == "table" then
+            for _, reference in ipairs(configuration.targets) do
+                if type(reference) == "table" and type(reference.jsonFile) == "string" then
+                    local target = read_json_file(vim.fs.joinpath(reply_dir, reference.jsonFile))
+                    if type(target) == "table" then
+                        collect_target_commands(target, compilers, implicit, commands)
+                    end
+                end
+            end
+        end
+    end
+
+    return next(commands) and commands or nil
 end
 
 -- ============================================================================

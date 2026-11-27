@@ -51,6 +51,10 @@ target discovery — driven from JSON files inside a `.orch` project.
 - **CMake target discovery** — via the CMake File API (`codemodel-v2`), with
   automatic native run configurations for every target (executables,
   static/shared/module/object libraries and custom targets).
+- **clangd integration** — CLion-like indexing: the File API compile commands
+  are fed to clangd through the LSP `compilationDatabaseChanges` extension
+  (restart on CMake reconfigures, live push on attach), so the project is
+  indexable with or without a `compile_commands.json`.
 - **Build diagnostics** — compiler errors go to the standard **quickfix** list,
   so trouble.nvim, snacks.nvim and `:copen` render them; no custom diagnostics
   viewer.
