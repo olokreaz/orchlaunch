@@ -46,10 +46,6 @@
         "environment": {
           "type": "object", "additionalProperties": { "type": "string" },
           "description": "Environment variables for CMake. Supports macros: ${workspace}, ${orch}, ${buildDir}, ${sourceDir}, ${buildType}, ${toolchain}, ${projectName}, ${env:NAME}."
-        },
-        "clangd_sync": {
-          "type": "boolean",
-          "description": "Restart clangd with fresh CMake compile commands after configure/load (default: true)."
         }
       },
       "required": ["name"]

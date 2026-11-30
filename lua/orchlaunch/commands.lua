@@ -371,6 +371,12 @@ function M.register()
         require("orchlaunch").edit("breakpoints")
     end, { desc = "Manage breakpoints" })
 
+    vim.api.nvim_create_user_command("OrchLaunchLanguageEngine", function()
+        if not ensure_loaded() then return end
+        local state = require("orchlaunch.state")
+        vim.cmd("edit " .. vim.fn.fnameescape(state.orch_dir() .. "/language_engine.json"))
+    end, { desc = "Edit the clangd (language engine) configuration" })
+
     -- =========================================================================
     -- Check / Tools
     -- =========================================================================

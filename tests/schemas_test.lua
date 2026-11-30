@@ -20,14 +20,14 @@ orch.create_project(root)
 
 -- ---- mappings ----------------------------------------------------------------
 local mappings = schemas.mappings()
-h.eq("four schema mappings", #mappings, 4)
+h.eq("five schema mappings", #mappings, 5)
 for _, mapping in ipairs(mappings) do
     local path = vim.uri_to_fname(mapping.url)
     h.check(("%s points at an existing schema file"):format(mapping.fileMatch[1]), vim.fn.filereadable(path) == 1, mapping.url)
     h.check("fileMatch is limited to .orch files", mapping.fileMatch[1]:find("/.orch/", 1, true) ~= nil)
     h.check("url is a file:// url", mapping.url:sub(1, 8) == "file:///", mapping.url)
 end
-h.eq("github urls cover the four files", vim.tbl_count(schemas.github_urls()), 4)
+h.eq("github urls cover the five files", vim.tbl_count(schemas.github_urls()), 5)
 
 -- special characters in the plugin path are percent-encoded
 h.eq("uri round trip with spaces and symbols",
@@ -112,7 +112,7 @@ local urls = {}
 for _, entry in ipairs(sent) do
     urls[#urls + 1] = entry.url
 end
-h.eq("user schema + four of ours", #sent, 5)
+h.eq("user schema + five of ours", #sent, 6)
 h.check("the user's own schema is kept", vim.tbl_contains(urls, user_schema.url), vim.inspect(urls))
 for _, mapping in ipairs(mappings) do
     h.check("registered: " .. mapping.fileMatch[1], vim.tbl_contains(urls, mapping.url))
@@ -125,7 +125,7 @@ vim.lsp.buf_attach_client(buf2, id)
 vim.wait(300)
 local last = config_notifications(received)
 local final = last[#last].settings.json.schemas
-h.eq("no duplicates after a second attach", #final, 5)
+h.eq("no duplicates after a second attach", #final, 6)
 
 -- check_info reflects reality
 local info = schemas.check_info()

@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OrchLaunch language_engine.json",
+  "description": "Per-language engine (clangd) configuration. Effective value per language = built-in defaults -> orchlaunch.setup({ language_engine = ... }) -> this file.",
+  "type": "object",
+  "additionalProperties": { "$ref": "#/definitions/engine" },
+  "properties": {
+    "cpp": { "$ref": "#/definitions/engine" }
+  },
+  "definitions": {
+    "engine": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "sync": {
+          "type": "boolean",
+          "description": "(Re)sync the language server with fresh CMake compile commands after configure/load (default true)."
+        },
+        "inactive_regions": {
+          "type": "boolean",
+          "description": "Make clangd push textDocument/inactiveRegions notifications (regions inside inactive preprocessor blocks). Client-side, render them yourself, e.g. with a vim.lsp.handlers[\"textDocument/inactiveRegions\"] extmark hook. Default false."
+        },
+        "inlay_hints": {
+          "description": "clangd inlay hints (deduced types, parameter names). true enables them; an object tunes them (InlayHints config); false disables. Default false.",
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "object", "additionalProperties": true }
+          ]
+        },
+        "include_cleaner": {
+          "description": "clangd include-cleaner analysis level: \"suggest\" or \"strict\". An object passes raw IncludeCleaner config. Default false (no injection; clangd's built-in default applies).",
+          "oneOf": [
+            { "type": "string", "enum": ["suggest", "strict"] },
+            { "type": "boolean" },
+            { "type": "object", "additionalProperties": true }
+          ]
+        },
+        "file_status": {
+          "type": "boolean",
+          "description": "clangdFileStatus initialization option: file activity status notifications. Default false."
+        },
+        "fallback_flags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Flags clangd uses for files without a compile command (fallbackFlags), e.g. [\"-std=c++26\"]."
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Expert pass-through: raw client LSP capabilities merged into the restarted client."
+        },
+        "initialize_options": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Expert pass-through: raw clangd initializationOptions merged on restart."
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Expert pass-through: raw clangd config merged into every workspace/didChangeConfiguration payload alongside the compile commands."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Extra clangd command-line flags appended on restart, e.g. [\"--inactive-regions-precise\"]."
+        }
+      }
+    }
+  }
+}

@@ -15,12 +15,22 @@ top of it.
   commands baked into `initializationOptions`; after
   `:OrchLaunchLoadCMake` / `:OrchLaunchRefreshTargets` / a successful
   `:OrchLaunchConfigure` the `OrchLaunchCMakeSynced` user event restarts
-  clangd when the commands changed (per-profile `clangd_sync` option); an
+  clangd when the commands changed (controlled by `sync` per language in
+  `.orch/language_engine.json`); an
   `LspAttach` hook pushes the commands live via `workspace/didChangeConfiguration`
   to clangd started by anything else. Commands come from the exact
   `compile_commands.json` when present, otherwise reconstructed from the
   `codemodel-v2` compile groups + `toolchains-v1` compiler paths (implicit
-  sysroot includes for cross toolchains).
+  sysroot includes for cross toolchains). The clangd (language engine)
+  configuration is a dedicated `.orch/language_engine.json` document
+  (`:OrchLaunchLanguageEngine`), organized per language —
+  `{ "cpp": { ... } }` — with three-layer inheritance per language: built-in
+  defaults (every option present, everything extra OFF) ->
+  `orchlaunch.setup({ language_engine = { cpp = ... } })` -> JSON overrides.
+  Options are meaningful: `inactive_regions`, `inlay_hints`,
+  `include_cleaner` (suggest/strict), `file_status`, `fallback_flags`,
+  `sync`; raw LSP pass-through stays as `capabilities`, `initialize_options`,
+  `settings`, `args`.
 
 - **Keyboard-driven visual picker** — every choice (run configurations, CMake
   profiles/presets, targets, toolchains, tools, the `<leader>o` menu) now opens

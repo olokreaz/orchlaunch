@@ -8,6 +8,7 @@
 -- `compile_commands.json` on disk, and the index follows CMake reconfigures.
 
 local cmake = require("orchlaunch.cmake")
+local language_engine = require("orchlaunch.language_engine")
 local notify = require("orchlaunch.notify").notify
 local state = require("orchlaunch.state")
 
@@ -106,11 +107,40 @@ local function config_from_client(client)
     return config
 end
 
+--- The resolved clangd configuration for the `cpp` language: built-in
+--- defaults overridden by `orchlaunch.setup({ language_engine = { cpp = ... } })`,
+--- then by the project's `.orch/language_engine.json`. High-level options
+--- (inactive_regions, inlay_hints, include_cleaner, file_status,
+--- fallback_flags) are translated into LSP structures; pass-through keys
+--- (capabilities, initialize_options, settings, args) are merged raw.
+---@return table
+local function clangd_options()
+    return language_engine.effective("cpp")
+end
+
+--- Merged clangd configuration settings for `workspace/didChangeConfiguration`:
+--- the user's `settings` overrides plus the compile commands. clangd REPLACES
+--- its settings wholesale on this notification, so every key must travel in
+--- one payload.
+---@param changes table<string, {workingDirectory: string, compilationCommand: string[]}>
+---@return table
+function M.merged_settings(changes)
+    local overrides = clangd_options()
+    local settings = {}
+    if type(overrides.settings) == "table" then
+        settings = vim.deepcopy(overrides.settings)
+    end
+    settings.compilationDatabaseChanges = changes
+    return settings
+end
+
 --- The config to (re)start clangd with: the running client's config, else the
---- registered one, with `compilationDatabaseChanges` merged into init_options.
+--- registered one, with the profile `clangd` overrides (capabilities,
+--- init_options, args) applied and `compilationDatabaseChanges` merged into
+--- init_options.
 ---@param changes table<string, {workingDirectory: string, compilationCommand: string[]}>
 ---@return table? config nil when clangd is not configured anywhere.
-local function start_config(changes)
+function M.start_config(changes)
     local clients = vim.lsp.get_clients({ name = "clangd" })
     local base
     if clients[1] then
@@ -130,6 +160,24 @@ local function start_config(changes)
         base.root_dir = base.root_dir
             or (state.is_loaded() and state.root() or nil)
             or vim.fn.getcwd()
+    end
+
+    local overrides = clangd_options()
+    if overrides then
+        if type(overrides.capabilities) == "table" then
+            base.capabilities = vim.tbl_deep_extend("force", vim.deepcopy(base.capabilities or {}), overrides.capabilities)
+        end
+        if type(overrides.init_options) == "table" then
+            base.init_options = vim.tbl_deep_extend("force", vim.deepcopy(base.init_options or {}), overrides.init_options)
+        end
+        if type(overrides.args) == "table" then
+            base.cmd = base.cmd or { "clangd" }
+            for _, arg in ipairs(overrides.args) do
+                if not vim.tbl_contains(base.cmd, arg) then
+                    base.cmd[#base.cmd + 1] = arg
+                end
+            end
+        end
     end
 
     base.init_options = vim.tbl_deep_extend("force", vim.deepcopy(base.init_options or {}), {
@@ -189,7 +237,7 @@ function M.restart(opts)
         return false
     end
 
-    local config = start_config(changes)
+    local config = M.start_config(changes)
     if not config then
         notify("clangd is not configured in this Neovim; nothing to (re)start", WARN)
         return false
@@ -201,15 +249,37 @@ function M.restart(opts)
 
     local root_dir = type(config.root_dir) == "string" and config.root_dir or vim.fn.getcwd()
     local started = 0
+    local first_id = nil
     for _, bufnr in ipairs(clangd_buffers(root_dir)) do
         local ok, id = pcall(vim.lsp.start, config, { bufnr = bufnr })
         if ok and id then
             started = started + 1
+            first_id = first_id or id
         end
     end
 
     last_hash = hash
     last_binary_dir = cmake.binary_dir()
+
+    -- Apply the merged settings (user overrides + commands) once the new
+    -- client is up; the LspAttach hook would do it in a UI session, this
+    -- covers headless/manual restarts too.
+    if first_id then
+        local new_client = vim.lsp.get_client_by_id(first_id)
+        if new_client then
+            vim.schedule(function()
+                if new_client:is_stopped() then
+                    return
+                end
+                vim.wait(30000, function()
+                    return new_client.initialized or new_client:is_stopped()
+                end, 100)
+                if new_client.initialized then
+                    M.push(new_client)
+                end
+            end)
+        end
+    end
 
     local verb = #clients > 0 and "restarted" or "started"
     local note = started == 0
@@ -244,7 +314,7 @@ function M.push(client)
     end
 
     client.rpc.notify("workspace/didChangeConfiguration", {
-        settings = { compilationDatabaseChanges = changes },
+        settings = M.merged_settings(changes),
     })
     pushed_clients[client.id] = true
     last_hash = hash_changes(changes)
@@ -254,16 +324,16 @@ end
 
 --- Syncs clangd with the current CMake compile commands. Called from the
 --- `OrchLaunchCMakeSynced` event after a configure/load; restarts clangd only
---- when the commands actually changed, unless `force` is set. Disabled by the
---- per-profile `clangd_sync = false` setting.
+--- when the commands actually changed, unless `force` is set. Disabled by
+--- `sync: false` for the `cpp` language in the language-engine configuration
+--- (`.orch/language_engine.json`).
 ---@param opts? { force?: boolean }
 ---@return boolean
 function M.sync(opts)
     if not state.is_loaded() then
         return false
     end
-    local settings = state.cmake_settings() or {}
-    if settings.clangd_sync == false then
+    if language_engine.effective("cpp").sync == false then
         return false
     end
 

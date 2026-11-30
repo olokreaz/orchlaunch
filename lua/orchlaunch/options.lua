@@ -22,6 +22,9 @@ local M = {}
 ---@field silent? boolean
 ---@field jsonls boolean
 ---@field write_schema_ref boolean
+---@field language_engine? table Lua layer of the language-engine (clangd)
+---   configuration, per-language: `{ cpp = { inactive_regions = true, ... } }`.
+---   Overridden by the project's `.orch/language_engine.json`.
 ---@field ui OrchUiOptions
 
 ---@return OrchOptions

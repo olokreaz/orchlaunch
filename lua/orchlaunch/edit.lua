@@ -152,6 +152,9 @@ local FILES = {
     breakpoints = {
         label = "breakpoints.json (breakpoints)",
     },
+    language_engine = {
+        label = "language_engine.json (clangd options)",
+    },
 }
 
 --- File types offered by the interactive picker, in display order.

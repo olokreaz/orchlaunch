@@ -96,9 +96,9 @@ read as one profile named `Default`, so existing projects keep working.
 Profile fields: `name`, `kind` (`configure`/`build` for imported preset
 profiles), `toolchain`, `configure_preset` / `build_preset` / `test_preset`,
 `generator`, `build_type`, `build_dir`, `install_dir`, `configure_args`,
-`build_args`, `install_args`, `definitions`, `environment` and `clangd_sync`
-(restart clangd with fresh compile commands after configure/load; see
-[clangd integration](#clangd-integration); default `true`).
+`build_args`, `install_args`, `definitions` and `environment`. clangd-related
+options live in `language_engine.json` instead (see
+[clangd integration](#clangd-integration)).
 
 ### The CMake project — `cmake.source_dir`
 
@@ -216,7 +216,7 @@ the project is indexed with CLion-like behaviour: **with or without a
 - After `:OrchLaunchLoadCMake`, `:OrchLaunchRefreshTargets` or a successful
   `:OrchLaunchConfigure`, the plugin fires the `User OrchLaunchCMakeSynced`
   event and clangd is restarted automatically — but only when the commands
-  actually changed. Set `"clangd_sync": false` in a CMake profile to disable.
+  actually changed. Set `"sync": false` in `language_engine.json` to disable.
 - When clangd is started by anything else (e.g. you just open a `.cpp` file),
   the `LspAttach` hook pushes the current commands live via
   `workspace/didChangeConfiguration`, so even the first parse is correct.
@@ -235,6 +235,79 @@ Where do the commands come from?
    recorded by CMake, the CMake cache, or `cc`/`c++` on `PATH`.
 
 Both paths are exercised by `tests/clangd_compile_commands_test.lua`.
+
+#### clangd configuration — `language_engine.json` (per-language, with inheritance)
+
+The clangd (language engine) configuration is a dedicated project file,
+`.orch/language_engine.json`, edited with `:OrchLaunchLanguageEngine` (or the
+`language_engine` entry of `:OrchLaunchEdit`). It is organized **per
+language**, so it can grow beyond C/C++ later:
+
+```json
+{
+  "cpp": { "...": "clangd options" }
+}
+```
+
+The effective configuration per language is resolved from **three layers,
+each overriding the previous one**:
+
+```
+1. built-in defaults   every option present, extra features OFF
+2. Lua setup           orchlaunch.setup({ language_engine = { cpp = { ... } } })
+3. language_engine.json (project overrides)
+```
+
+So a plugin/user can pre-fill behavior in the Lua setup call, and any project
+can override it in JSON. The JSON file is created empty on purpose: only
+values you explicitly write count as overrides, so the file never shadows the
+setup layer with defaults.
+
+The options are **meaningful** — no raw LSP jargon:
+
+```json
+{
+  "cpp": {
+    "sync": true,
+    "inactive_regions": true,
+    "inlay_hints": true,
+    "include_cleaner": "strict",
+    "file_status": true,
+    "fallback_flags": ["-std=c++26"],
+    "args": ["--inactive-regions-precise"]
+  }
+}
+```
+
+- `sync` — auto-(re)sync clangd after a CMake configure/load (default `true`).
+- `inactive_regions` — make clangd push `textDocument/inactiveRegions`
+  notifications (regions inside inactive preprocessor blocks). Client-side:
+  render them yourself, e.g. with a
+  `vim.lsp.handlers["textDocument/inactiveRegions"]` extmark hook
+  (default `false`).
+- `inlay_hints` — clangd inlay hints (deduced types, parameter names):
+  `true` enables them; an object tunes them (the raw `InlayHints` config);
+  `false` disables (default).
+- `include_cleaner` — include-cleaner analysis level: `"suggest"` or
+  `"strict"`; an object passes the raw `IncludeCleaner` config (default
+  `false` — nothing injected, clangd's built-in default applies).
+- `file_status` — `clangdFileStatus` initialization option (file activity
+  status notifications; default `false`).
+- `fallback_flags` — flags clangd uses for files without a compile command
+  (`fallbackFlags`, e.g. `["-std=c++26"]`).
+
+Expert pass-through keys keep the raw LSP structures available:
+`capabilities` (raw client capabilities, applied on restart — capabilities are
+fixed at `initialize`), `initialize_options` (raw `initializationOptions`),
+`settings` (raw clangd config, merged into every `didChangeConfiguration`
+payload alongside the compile commands) and `args` (extra clangd command-line
+flags, applied on restart). clangd replaces its settings wholesale on
+`didChangeConfiguration`, so everything travels in one payload.
+
+The same keys can be passed to
+`orchlaunch.setup({ language_engine = { cpp = ... } })`; everything in the
+JSON file wins on top of them. Every option defaults to OFF except `sync`
+(the core indexer-sync after configure).
 
 ### Building and running targets
 
@@ -413,7 +486,7 @@ show them if you use one of those.
 | `:OrchLaunchEdit` | Pick a file (configurations, tools, toolchains, CMake profiles) |
 | `:OrchLaunchEdit configs` | Pick an entry or *Open whole file*; opens the file with the cursor on the entry |
 | `:OrchLaunchEdit configs My Config` | Jump straight to the entry (the name may contain spaces) |
-| `:OrchLaunchEdit tools\|toolchain\|cmake\|breakpoints [entry]` | Same for the other files |
+| `:OrchLaunchEdit tools\|toolchain\|cmake\|breakpoints\|language_engine [entry]` | Same for the other files |
 | `:OrchLaunchNew [type]` | Create an entry: `native`, `remote-debug`, `compound`, `external_tool`, `toolchain`, `cmake_profile` |
 | `:OrchLaunchRunHere` | Run the configuration under the cursor (in `run_configurations.json`) |
 
@@ -719,6 +792,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchDebugger` — open the debugger UI (dap-view/dap-ui when available)
 - `:OrchLaunchToggleBreakpoint` / `:OrchLaunchBreakpoint` / `:OrchLaunchLogBreakpoint` — breakpoints
 - `:OrchLaunchBreakpoints` / `:OrchLaunchClearBreakpoints` — manage breakpoints
+- `:OrchLaunchLanguageEngine` — edit the clangd (language engine) configuration
 - `:OrchLaunchCheck` — check tools and integrations
 
 ### API

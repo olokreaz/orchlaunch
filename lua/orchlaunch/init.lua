@@ -143,6 +143,11 @@ end
 function M.setup(opts)
     opts = options.setup(opts)
     M.config = opts
+
+    -- The Lua-layer of the language-engine configuration (defaults -> setup
+    -- -> .orch/language_engine.json).
+    require("orchlaunch.language_engine").apply_setup(opts.language_engine)
+
     commands.register()
     install_autocmds()
 

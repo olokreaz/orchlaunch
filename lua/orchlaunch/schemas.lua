@@ -49,6 +49,10 @@ function M.mappings()
             fileMatch = { "**/.orch/cmake_settings.json" },
             url = file_url(vim.fs.joinpath(schema_dir, "cmake_settings.schema.json"))
         },
+        {
+            fileMatch = { "**/.orch/language_engine.json" },
+            url = file_url(vim.fs.joinpath(schema_dir, "language_engine.schema.json"))
+        },
     }
 end
 
@@ -60,6 +64,7 @@ function M.github_urls()
         external_tools = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/external_tools.schema.json",
         toolchain = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/toolchain.schema.json",
         cmake_settings = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/cmake_settings.schema.json",
+        language_engine = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/language_engine.schema.json",
     }
 end
 
@@ -88,6 +93,7 @@ local function get_schema_key(bufnr)
     if filename == "toolchain.json" then return "toolchain" end
     if filename == "cmake_settings.json" then return "cmake_settings" end
     if filename == "breakpoints.json" then return "breakpoints" end
+    if filename == "language_engine.json" then return "language_engine" end
     return nil
 end
 

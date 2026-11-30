@@ -828,4 +828,17 @@ function M.cmake_config(opts)
     return { active = opts.active, source_dir = opts.source_dir, profiles = opts.profiles or {} }
 end
 
+--- Default language-engine document (.orch/language_engine.json).
+---
+--- The created file is an EMPTY overrides document: the complete default
+--- template (sync + capabilities + init_options + settings + args, everything
+--- extra OFF) lives in `orchlaunch.language_engine` and is the base layer of
+--- the resolution chain defaults -> setup -> JSON. Keeping the file empty
+--- means the JSON only overrides what the user actually wrote, instead of the
+--- file's template values silently winning over the setup layer.
+---@return OrchLanguageEngine
+function M.language_engine()
+    return {}
+end
+
 return M

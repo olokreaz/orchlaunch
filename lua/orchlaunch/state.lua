@@ -20,6 +20,7 @@ local function build_paths(orch_dir)
         toolchain = vim.fs.joinpath(orch_dir, "toolchain.json"),
         cmake_settings = vim.fs.joinpath(orch_dir, "cmake_settings.json"),
         breakpoints = vim.fs.joinpath(orch_dir, "breakpoints.json"),
+        language_engine = vim.fs.joinpath(orch_dir, "language_engine.json"),
     }
 end
 
@@ -235,6 +236,22 @@ local function semantically_equal(a, b)
     return ok and vim.deep_equal(decoded, b)
 end
 
+---@param path string
+---@return OrchLanguageEngine?
+---@return string? error
+local function load_language_engine(path)
+    local raw, err = config.load(path)
+    if not raw then
+        return nil, err
+    end
+    -- An empty document (the created template) is a fine overrides object;
+    -- only reject non-empty ARRAYS.
+    if type(raw) ~= "table" or (vim.islist(raw) and next(raw) ~= nil) then
+        return nil, (("%s: expected a JSON object"):format(path))
+    end
+    return raw
+end
+
 --- Builds a complete replacement state from disk.
 ---@param root string
 ---@param orch_dir string
@@ -266,6 +283,11 @@ local function load_state(root, orch_dir)
     if not breakpoints then
         return nil, err
     end
+    local language_engine
+    language_engine, err = load_language_engine(paths.language_engine)
+    if not language_engine then
+        return nil, err
+    end
 
     local documents, last_seen = {}, {}
     for _, key in ipairs({
@@ -274,6 +296,7 @@ local function load_state(root, orch_dir)
         "toolchain",
         "cmake_settings",
         "breakpoints",
+        "language_engine",
     }) do
         local path = paths[key]
         local text = read_disk(path)
@@ -290,6 +313,7 @@ local function load_state(root, orch_dir)
         toolchains = toolchains,
         cmake = cmake,
         breakpoints = breakpoints,
+        language_engine = language_engine,
         runtime = {},
         documents = documents,
         last_seen = last_seen,
@@ -473,6 +497,11 @@ end
 ---@return OrchToolchainConfig
 function M.toolchains()
     return M.get().toolchains
+end
+
+---@return OrchLanguageEngine
+function M.language_engine()
+    return M.get().language_engine
 end
 
 ---@return OrchCMakeConfig
@@ -906,6 +935,8 @@ local function build_documents(current)
     breakpoints.breakpoints = current.breakpoints or {}
     documents[paths.breakpoints] = breakpoints
 
+    documents[paths.language_engine] = vim.deepcopy(current.language_engine or {})
+
     return documents
 end
 
@@ -920,6 +951,7 @@ function M.save()
         current.paths.toolchain,
         current.paths.cmake_settings,
         current.paths.breakpoints,
+        current.paths.language_engine,
     }
 
     -- Refuse to overwrite a file that changed since the last load/save. The

@@ -90,6 +90,7 @@ function M.create(root)
         { "toolchain.json", config.toolchain_config() },
         { "cmake_settings.json", { cmake = config.cmake_config() } },
         { "breakpoints.json", { breakpoints = {} } },
+        { "language_engine.json", config.language_engine() },
     }
 
     for _, file in ipairs(files) do
