@@ -61,6 +61,9 @@ end
 local root = h.tempdir()
 orch.setup({ root = root, silent = true })
 orch.create_project(root)
+-- orch.setup() resets ui options to their defaults (the visual picker); the
+-- select backend must be re-pinned for these tests.
+require("orchlaunch.options").setup({ ui = { picker = "select" } })
 
 for name, case in pairs({
     select_and_run = { select.select_and_run, "no run configurations" },
