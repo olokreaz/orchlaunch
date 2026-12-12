@@ -17,6 +17,11 @@ local M = {}
 ---@field edit OrchUiEditOptions
 ---@field virtual_text boolean
 
+---@class OrchRunnerOptions
+---@field cmake_terminal "auto" | boolean Run CMake steps in a terminal buffer.
+---   `"auto"` (default) uses one whenever a UI is attached; `true` always does
+---   (even headless); `false` captures output with `vim.system` instead.
+
 ---@class OrchOptions
 ---@field root? string
 ---@field silent? boolean
@@ -25,6 +30,7 @@ local M = {}
 ---@field language_engine? table Lua layer of the language-engine (clangd)
 ---   configuration, per-language: `{ cpp = { inactive_regions = true, ... } }`.
 ---   Overridden by the project's `.orch/language_engine.json`.
+---@field runner OrchRunnerOptions
 ---@field ui OrchUiOptions
 
 ---@return OrchOptions
@@ -32,6 +38,7 @@ local function defaults()
     return {
         jsonls = true,
         write_schema_ref = false,
+        runner = { cmake_terminal = "auto" },
         ui = {
             backend = "buffer",
             picker = "visual",
@@ -98,6 +105,18 @@ function M.setup(opts)
     merged.ui = ui
     merged.jsonls = merged.jsonls ~= false
     merged.write_schema_ref = merged.write_schema_ref == true
+
+    local runner = type(merged.runner) == "table" and merged.runner or {}
+    local cmake_terminal = runner.cmake_terminal
+    if cmake_terminal ~= nil and cmake_terminal ~= "auto" and type(cmake_terminal) ~= "boolean" then
+        vim.notify(
+            ("[orchlaunch] unknown runner.cmake_terminal %q; using \"auto\""):format(tostring(cmake_terminal)),
+            vim.log.levels.WARN
+        )
+        cmake_terminal = "auto"
+    end
+    runner.cmake_terminal = cmake_terminal
+    merged.runner = runner
 
     current = merged
     return current

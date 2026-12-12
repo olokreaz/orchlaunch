@@ -8,6 +8,7 @@ local config = require("orchlaunch.config")
 local presets = require("orchlaunch.presets")
 local process = require("orchlaunch.process")
 local state = require("orchlaunch.state")
+local terminal = require("orchlaunch.terminal")
 
 local M = {}
 
@@ -597,6 +598,20 @@ function M.read_targets()
     return targets
 end
 
+--- Runs the configure step: in a terminal buffer when the user watches it
+--- (`runner.cmake_terminal`), otherwise captured with `vim.system`.
+---@return OrchProcessResult
+local function run_configure()
+    local spec = M.configure_spec()
+    if terminal.enabled() then
+        local result = terminal.run(spec, "configure")
+        if result then
+            return result
+        end
+    end
+    return process.run(spec)
+end
+
 --- Configures the project and discovers its targets through the File API.
 ---
 --- The discovered targets are cached in runtime data and returned. On a failed
@@ -607,7 +622,8 @@ function M.load_targets()
     local binary_dir = M.binary_dir()
     M.prepare_file_api(binary_dir)
 
-    local result = process.run(M.configure_spec())
+    local result = run_configure()
+
     if not process.succeeded(result) then
         -- Fall back to the last File API reply, if any, so targets remain
         -- available when a reconfigure fails (e.g. a missing toolchain).
@@ -662,11 +678,22 @@ function M.load_targets_async(on_done)
         on_done(targets, result)
     end
 
-    local ok, job = pcall(process.start, M.configure_spec(), function(result)
+    local spec = M.configure_spec()
+
+    local function deliver(result)
         vim.schedule(function()
             finish(result)
         end)
-    end)
+    end
+
+    if terminal.enabled() then
+        local started = terminal.start(spec, "configure", deliver)
+        if started then
+            return started
+        end
+    end
+
+    local ok, job = pcall(process.start, spec, deliver)
     if not ok then
         vim.schedule(function()
             on_done(nil, { code = 127, stdout = "", stderr = tostring(job) })

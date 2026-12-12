@@ -472,6 +472,13 @@ function M.register()
         require("orchlaunch.runner").load_cmake_async()
     end, { desc = "Configure the project and load its CMake targets" })
 
+    vim.api.nvim_create_user_command("OrchLaunchOutput", function()
+        local terminal = require("orchlaunch.terminal")
+        if not terminal.toggle() and not terminal.buffer() then
+            notify("no CMake output yet")
+        end
+    end, { desc = "Toggle the CMake output window" })
+
     vim.api.nvim_create_user_command("OrchLaunchRefreshTargets", function()
         if not ensure_loaded() then return end
         require("orchlaunch.runner").refresh_cmake()

@@ -8,6 +8,7 @@ local cmake = require("orchlaunch.cmake")
 local integrations = require("orchlaunch.integrations")
 local notify = require("orchlaunch.notify").notify
 local process = require("orchlaunch.process")
+local terminal = require("orchlaunch.terminal")
 local M = {}
 
 local WARN = vim.log.levels.WARN
@@ -19,39 +20,63 @@ local run_state = require("orchlaunch.runner.state")
 
 
 --- Reports a completed CMake step in the quickfix list.
+---
+--- `in_terminal` only changes where the failure DETAIL goes: a terminal step
+--- keeps its transcript in the terminal buffer, so the notification names the
+--- reason in one line instead of pasting the whole log into a toast.
 ---@param label string
 ---@param spec OrchProcessSpec
 ---@param result OrchProcessResult
+---@param in_terminal? boolean
 ---@return boolean
-local function report_cmake_result(label, spec, result)
+local function report_cmake_result(label, spec, result, in_terminal)
     -- Compiler diagnostics go to the standard quickfix list; trouble.nvim,
     -- snacks.nvim and `:copen` render it without any OrchLaunch-specific UI.
-    local output = (result.stdout or "") .. "\n" .. (result.stderr or "")
+    local output = process.combined(result)
     local qf_cwd = label == "configure" and spec.cwd or cmake.binary_dir()
-    integrations.quickfix(("OrchLaunch: CMake %s"):format(label), output, qf_cwd)
+    integrations.quickfix((("OrchLaunch: CMake %s"):format(label)), output, qf_cwd)
 
     if not process.succeeded(result) then
-        local detail = (result.stderr or ""):gsub("%s+$", "")
-        if detail ~= "" then
-            detail = ": " .. detail
+        local status = (result.signal or 0) ~= 0 and (("signal %d"):format(result.signal))
+            or (("code %d"):format(result.code))
+        if result.timed_out then
+            status = "timed out"
         end
-        local status = (result.signal or 0) ~= 0 and ("signal %d"):format(result.signal)
-            or ("code %d"):format(result.code)
-        notify(("CMake %s failed with %s%s"):format(label, status, detail), ERROR)
+
+        local summary = process.summary(result)
+        local message = ("CMake %s failed with %s"):format(label, status)
+        if summary ~= "" then
+            message = message .. ": " .. summary
+        end
+        if in_terminal then
+            message = message .. " (" .. terminal.HINT .. ")"
+        end
+        notify(message, ERROR)
         return false
     end
 
     return true
 end
 
---- Runs a CMake step spec synchronously, returning false on failure.
+--- Runs a CMake step spec synchronously, in the tool window when configured.
 ---@param label string
 ---@param spec OrchProcessSpec
 ---@return boolean
 local function run_cmake_spec(label, spec)
     spec.timeout = spec.timeout or DEFAULT_TIMEOUT_MS
-    local result = process.run(spec)
-    return report_cmake_result(label, spec, result)
+
+    if terminal.enabled() then
+        -- `R` in the output window repeats this step (CLion's Rerun).
+        terminal.set_rerun(function()
+            run_cmake_spec(label, spec)
+        end)
+        local result = terminal.run(spec, label)
+        if result then
+            return report_cmake_result(label, spec, result, true)
+        end
+    end
+
+    return report_cmake_result(label, spec, process.run(spec), false)
 end
 
 --- Runs a process asynchronously and delivers the result on the main loop.
@@ -80,13 +105,39 @@ local function start_async(spec, label, on_done)
     end
 end
 
---- Runs a CMake step asynchronously.
+--- Runs a CMake step asynchronously, in the tool window when configured.
 ---@param label string
 ---@param spec OrchProcessSpec
 ---@param on_done fun(ok: boolean)
 local function run_cmake_spec_async(label, spec, on_done)
+    spec.timeout = spec.timeout or DEFAULT_TIMEOUT_MS
+
+    if terminal.enabled() then
+        local finished = false
+        local job
+        -- `R` in the output window repeats this step (CLion's Rerun).
+        terminal.set_rerun(function()
+            run_cmake_spec_async(label, spec, on_done)
+        end)
+        local started = terminal.start(spec, label, function(result)
+            if finished then
+                return
+            end
+            finished = true
+            run_state.clear_if(job)
+            on_done(report_cmake_result(label, spec, result, true))
+        end)
+        if started then
+            job = started
+            if not finished then
+                run_state.set(job, label)
+            end
+            return
+        end
+    end
+
     start_async(spec, label, function(result)
-        on_done(report_cmake_result(label, spec, result))
+        on_done(report_cmake_result(label, spec, result, false))
     end)
 end
 

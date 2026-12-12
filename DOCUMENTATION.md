@@ -581,6 +581,15 @@ render, change `KINDS` in `completion.lua`.
 require("orchlaunch").setup({
   jsonls = true,              -- register the schemas with jsonls
   write_schema_ref = false,   -- add a "$schema" URL (raw GitHub) when writing
+  runner = {
+    -- CMake configure/build/install/test are long, chatty steps: they run in a
+    -- real terminal buffer (pty) so the output is visible and a failure can be
+    -- read, not just toasted.
+    --   "auto" (default) -> terminal whenever a UI is attached
+    --   true             -> always (headless scripts too)
+    --   false            -> capture with vim.system instead
+    cmake_terminal = "auto",
+  },
   ui = {
     backend = "buffer",       -- the only backend (kept for compatibility)
     picker = "visual",        -- "visual" (floating keyboard list) | "select" (vim.ui.select)
@@ -650,6 +659,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchCMakeProject` | Set the CMake project directory (`cmake.source_dir`) |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
+| `:OrchLaunchOutput` | Toggle the CMake output window |
 | `:OrchLaunchRefreshTargets` | Discover targets from an existing build directory (no configure) |
 | `:OrchLaunchClangd` | (Re)start clangd with the CMake File API compile commands |
 | `:OrchLaunchTargets` | Browse CMake targets |
@@ -761,6 +771,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Active profile determines effective settings; Set Active enables it automatically.
 - Presets discovery: reads `CMakePresets.json` and `CMakeUserPresets.json` from CMake project directory, follows `include`, resolves `inherits`, merges dict fields (cacheVars/env), replaces arrays, hides `hidden` presets from UI.
 - Configure/build/test via presets or manual: uses `cmake --preset`, `cmake --build --preset`, `ctest --preset` when preset specified; otherwise manual args (-S/-B/-G/-DCMAKE_BUILD_TYPE, definitions).
+- Steps run in a **CMake output tool window** (`runner.cmake_terminal`, default `"auto"`) — nvim's answer to CLion's Build pane: one bottom window (12 lines, `winfixheight`) created on the first step and reused by every later one, never stealing the focus, with the view following the output tail while you work elsewhere. The window's `winbar` names the step and its result (`CMake: build — failed (code 1)`) and lists its keys: `q` close (transcript stays in the buffer), `R` rerun the step, `<C-c>` stop it, `o` quickfix, `i` Terminal-mode to answer the program. Each step gets its own terminal buffer (a pty buffer cannot host a second job), so configure/build/install stay scrollable; the last 5 transcripts are kept. `:OrchLaunchOutput` toggles the window. Only parsed diagnostics go to the quickfix list, and a failure notifies one line — `CMake configure failed with code 1: <first CMake Error body> (see the CMake output window (:OrchLaunchOutput) and :copen)` — instead of pasting the transcript into a toast. With `cmake_terminal = false` (or headless, under `"auto"`) the step is captured with `vim.system` and the transcript stays in the quickfix list only.
 - Toolchain injection into presets only when preset doesn't define compilers/toolchainFile.
 - Macro expansion in preset values: `$env{VAR}`, `$penv{VAR}`, `${sourceDir}`, `${sourceParentDir}`, `${sourceDirName}`, `${fileDir}`, `${presetName}`, `${hostSystemName}`, `${pathListSep}`, `${dollar}`.
 - Binary dir resolution: from configure preset `binaryDir` (expanded, relative to source_dir) else manual `build_dir` else `<source>/build`.
@@ -790,6 +801,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchCMakeProject` — set CMake project directory (cmake.source_dir)
 - `:OrchLaunchImportCMakePresets` — import CMake presets as disabled profiles
 - `:OrchLaunchLoadCMake` — configure and load CMake targets
+- `:OrchLaunchOutput` — toggle the CMake output window
 - `:OrchLaunchClangd` — (re)start clangd with the CMake File API compile commands
 - `:OrchLaunchTargets` — browse CMake targets
 - `:OrchLaunchConfigure` / `:OrchLaunchBuild [target]` / `:OrchLaunchRebuild [target]` — configure and build

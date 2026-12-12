@@ -75,6 +75,70 @@ function M.succeeded(result)
     return result ~= nil and result.code == 0 and (result.signal or 0) == 0
 end
 
+--- Everything a finished step printed, in one string.
+---
+--- Terminal steps merge both streams into `stdout`, captured steps keep them
+--- apart; concatenating them keeps every consumer (quickfix, summaries,
+--- logs) working for either executor.
+---@param result? { stdout?: string, stderr?: string }
+---@return string
+function M.combined(result)
+    if not result then
+        return ""
+    end
+    -- Not `ipairs({ result.stdout, result.stderr })`: a nil first element ends
+    -- the iteration and silently drops the other stream.
+    local parts = {}
+    if type(result.stdout) == "string" and result.stdout ~= "" then
+        parts[#parts + 1] = result.stdout
+    end
+    if type(result.stderr) == "string" and result.stderr ~= "" then
+        parts[#parts + 1] = result.stderr
+    end
+    return table.concat(parts, "\n")
+end
+
+local SUMMARY_LIMIT = 300
+
+--- One-line, human-readable reason a step failed.
+---
+--- Notifications must stay short: the whole transcript lives in the terminal
+--- buffer and the quickfix list. The body of the first `CMake Error` block is
+--- the line worth showing (e.g. `vcpkg install failed. See logs for more
+--- information: ...`); otherwise the last non-empty line is used.
+---@param result? { stdout?: string, stderr?: string }
+---@return string
+function M.summary(result)
+    local lines = vim.split(M.combined(result), "\n", { plain = true, trimempty = true })
+    if #lines == 0 then
+        return ""
+    end
+
+    local text = ""
+    for index, line in ipairs(lines) do
+        local current = vim.trim(line)
+        if current:find("^CMake Error") then
+            local following = lines[index + 1] and vim.trim(lines[index + 1]) or ""
+            -- `CMake Error at <file>:<line> (message):` is followed by the body.
+            text = (current:find("(message):", 1, true) and following ~= "") and following or current
+            break
+        end
+    end
+
+    if text == "" then
+        text = vim.trim(lines[#lines])
+    end
+    -- Drop CMake's own trailing status lines, they carry no detail.
+    if text:find("^%-%- ") or text:find("errors occurred!$") then
+        text = ""
+    end
+
+    if #text > SUMMARY_LIMIT then
+        text = text:sub(1, SUMMARY_LIMIT - 3) .. "…"
+    end
+    return text
+end
+
 --- Turns the error `vim.system` raised for a failed spawn into a short,
 --- human-readable message, without Neovim's internal "vim/_core/system:NNN:"
 --- prefix.

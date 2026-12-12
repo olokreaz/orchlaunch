@@ -10,11 +10,40 @@ local process = require("orchlaunch.process")
 local persist = require("orchlaunch.runner.persist")
 local run_state = require("orchlaunch.runner.state")
 local state = require("orchlaunch.state")
+local terminal = require("orchlaunch.terminal")
 
 local M = {}
 
 local WARN = vim.log.levels.WARN
 local ERROR = vim.log.levels.ERROR
+
+--- One-line reason a configure produced no usable reply.
+---
+--- The full transcript is already in the terminal buffer (or the quickfix
+--- list when the step was captured), so the notification carries only the
+--- summary and a pointer to it.
+---@param result OrchProcessResult?
+---@return string
+local function configure_failure(result)
+    local status = "failed"
+    if type(result) == "table" and type(result.code) == "number" then
+        status = (result.signal or 0) ~= 0 and (("failed with signal %d"):format(result.signal))
+            or (("failed with code %d"):format(result.code))
+        if result.timed_out then
+            status = "timed out"
+        end
+    end
+
+    local message = "CMake configure " .. status
+    local summary = process.summary(result)
+    if summary ~= "" then
+        message = message .. ": " .. summary
+    end
+    if terminal.enabled() then
+        message = message .. " (" .. terminal.HINT .. ")"
+    end
+    return message
+end
 
 --- Fires the `OrchLaunchCMakeSynced` user event so integrations (clangd sync,
 --- ...) can react to a fresh File API reply.
@@ -67,23 +96,25 @@ function M.load_cmake()
     end
 
     persist.before_action()
+    -- `R` in the output window reloads the CMake project (CLion's Rerun).
+    terminal.set_rerun(function()
+        M.load_cmake_async()
+    end)
 
     local targets, result = cmake.load_targets()
     if not targets then
-        local detail = result and (result.stderr or ""):gsub("%s+$", "") or ""
-        notify(("CMake configure failed%s"):format(detail ~= "" and (": " .. detail) or ""), ERROR)
+        notify(configure_failure(result), ERROR)
         return nil
     end
 
     local created = sync_target_configurations(targets)
 
     if result and not process.succeeded(result) then
-        local detail = (result.stderr or ""):gsub("%s+$", "")
         notify(
-            ("CMake configure failed; showing %d cached target(s), %d run configuration(s) added%s"):format(
+            ("%s; showing %d cached target(s), %d run configuration(s) added"):format(
+                configure_failure(result),
                 #targets,
-                created,
-                detail ~= "" and (": " .. detail) or ""
+                created
             ),
             WARN
         )
@@ -113,6 +144,10 @@ function M.load_cmake_async(cb)
     end
 
     persist.before_action()
+    -- `R` in the output window reloads the CMake project (CLion's Rerun).
+    terminal.set_rerun(function()
+        M.load_cmake_async()
+    end)
 
     local job
     local finished = false
@@ -124,8 +159,7 @@ function M.load_cmake_async(cb)
         run_state.clear_if(job)
 
         if not targets then
-            local detail = result and (result.stderr or ""):gsub("%s+$", "") or ""
-            notify(("CMake configure failed%s"):format(detail ~= "" and (": " .. detail) or ""), ERROR)
+            notify(configure_failure(result), ERROR)
             cb(nil, nil, result)
             return
         end
@@ -133,12 +167,11 @@ function M.load_cmake_async(cb)
         local created = sync_target_configurations(targets)
 
         if result and not process.succeeded(result) then
-            local detail = (result.stderr or ""):gsub("%s+$", "")
             notify(
-                ("CMake configure failed; showing %d cached target(s), %d run configuration(s) added%s"):format(
+                ("%s; showing %d cached target(s), %d run configuration(s) added"):format(
+                    configure_failure(result),
                     #targets,
-                    created,
-                    detail ~= "" and (": " .. detail) or ""
+                    created
                 ),
                 WARN
             )

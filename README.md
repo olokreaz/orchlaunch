@@ -136,6 +136,11 @@ require("orchlaunch").setup({
   silent = true,  -- don't warn when no .orch project is found
   jsonls = true,  -- auto-register JSON Schemas with jsonls (default: true)
   write_schema_ref = false, -- add "$schema" to files on save (default: false)
+  runner = {
+    -- CMake steps run in a real terminal buffer so their output is visible:
+    -- "auto" (default) with a UI, true always, false to capture with vim.system
+    cmake_terminal = "auto",
+  },
   ui = {
     backend = "buffer",  -- the only backend; kept for compatibility
     picker = "visual",   -- "visual" (floating keyboard list) | "select" (vim.ui.select)
@@ -456,6 +461,7 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchCMakeProject` | Set the CMake project directory |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
+| `:OrchLaunchOutput` | Toggle the CMake output window |
 | `:OrchLaunchRefreshTargets` | Discover CMake targets from an existing build directory (no configure) |
 | `:OrchLaunchTargets` | Browse CMake targets (vim.ui.select) |
 | `:OrchLaunchConfigure` | Configure with the active CMake profile |
