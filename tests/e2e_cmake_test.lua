@@ -98,8 +98,11 @@ end)())
 -- 3. import presets into profiles -------------------------------------------
 h.eq("sync imports configure+build profiles", state.sync_cmake_profiles(), 3)
 h.eq("import is idempotent", state.sync_cmake_profiles(), 0)
-h.check("imported configure profile", state.cmake_profile("e2e-debug") ~= nil)
-h.eq("imported profile kind", state.cmake_profile("e2e-debug").kind, "configure")
+h.check("imported configure profile", state.cmake_profile("E2E Debug") ~= nil,
+    "profile is named after the preset displayName")
+h.eq("imported profile kind", state.cmake_profile("E2E Debug").kind, "configure")
+h.eq("displayName profile keeps the real preset name", state.cmake_profile("E2E Debug").configure_preset, "e2e-debug")
+h.eq("preset name is not the profile name", state.cmake_profile("e2e-debug"), nil)
 h.eq("imported profiles inert", state.active_cmake_profile(), nil)
 h.eq("imported build profile configurePreset", state.cmake_profile("e2e-build").configure_preset, "e2e-debug")
 

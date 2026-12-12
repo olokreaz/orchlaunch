@@ -280,11 +280,16 @@ function M.select_cmake_preset(opts)
     for _, p in ipairs(presets[opts.kind]) do
         local hidden = p.hidden and " (hidden)" or ""
         local cond = p.condition and " [condition]" or ""
+        local label = p.name
+        local display_name = type(p.displayName) == "string" and vim.trim(p.displayName) or ""
+        if display_name ~= "" and display_name ~= p.name then
+            label = ("%s — %s"):format(p.name, display_name)
+        end
         items[#items + 1] = {
             name = p.name,
             hidden = p.hidden,
             condition = p.condition,
-            display = p.name .. hidden .. cond,
+            display = label .. hidden .. cond,
             preset = p,
         }
     end

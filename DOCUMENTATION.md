@@ -130,9 +130,14 @@ UI). `CMakeUserPresets.json` overrides `CMakePresets.json`.
 
 Importing presets is explicit: `:OrchLaunchImportCMakePresets` (or **Import
 presets** in the profile manager) creates one **disabled** profile per visible
-configure preset and one per visible build preset. A build-preset profile
-records its `build_preset` and the configure preset it resolves to; its name is
-disambiguated (`<name> (build)`) only on collision. Importing again adds nothing.
+configure preset and one per visible build preset. A profile is named after the
+preset's `displayName` (macros expanded), which is what CMake itself shows;
+presets without one fall back to `name`. The `configure_preset` / `build_preset`
+fields always store the real preset names, so the profile name may differ from
+the preset it points at. A name taken by another profile is disambiguated
+(`<name> (<kind>)`, then `<name> (<kind> 2)`, …). Importing again adds nothing —
+existing profiles are matched by their preset keys, not by name, so editing a
+`displayName` never renames or duplicates them.
 
 The profile manager (`:OrchLaunchCMake`) lists the profiles with `vim.ui.select`
 and opens the chosen one as a JSON buffer for editing. Creating, toggling and
@@ -752,7 +757,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 ### CMake integration
 - Multiple CMake profiles (CLion-style) stored in `cmake_settings.json` under `cmake` (`active` + `profiles` array).
 - Project-wide CMake project directory: `cmake.source_dir` (defaults to `.orch` root) — directory containing `CMakeLists.txt` and `CMakePresets.json`. Drives -S, cwd, preset discovery, build dir base, and target cache scoping.
-- Preset-derived profiles: one per visible configure preset and one per visible build preset (disabled by default), created via explicit import (`:OrchLaunchImportCMakePresets` or `i` in manager). Build preset profile stores `build_preset` + resolved `configure_preset`, name disambiguated on collision.
+- Preset-derived profiles: one per visible configure preset and one per visible build preset (disabled by default), created via explicit import (`:OrchLaunchImportCMakePresets` or `i` in manager). Each profile is named after the preset `displayName` (macros expanded), falling back to `name`; the `configure_preset`/`build_preset` fields keep the real preset names (a build preset profile also stores the resolved `configure_preset`), and a colliding name is disambiguated with `(<kind>)`.
 - Active profile determines effective settings; Set Active enables it automatically.
 - Presets discovery: reads `CMakePresets.json` and `CMakeUserPresets.json` from CMake project directory, follows `include`, resolves `inherits`, merges dict fields (cacheVars/env), replaces arrays, hides `hidden` presets from UI.
 - Configure/build/test via presets or manual: uses `cmake --preset`, `cmake --build --preset`, `ctest --preset` when preset specified; otherwise manual args (-S/-B/-G/-DCMAKE_BUILD_TYPE, definitions).

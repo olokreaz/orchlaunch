@@ -623,9 +623,15 @@ end
 --- Generates disabled profiles for every visible CMake configure and build
 --- preset, in the spirit of CLion's preset profiles. Existing profiles are
 --- left untouched. Configure and build presets are kept separate.
+---
+--- A profile is named after the preset's `displayName` (macros expanded), which
+--- is what CMake and CLion show to the user; presets without one fall back to
+--- their `name`. The `configure_preset`/`build_preset` keys always store the
+--- real preset names, so a profile name may differ from the preset it points at.
 ---@return integer added Number of profiles created.
 function M.sync_cmake_profiles()
     local presets = require("orchlaunch.presets")
+    local source_dir = M.cmake_source_dir()
     local discovered = M.refresh_presets()
     if not discovered then
         return 0
@@ -634,17 +640,40 @@ function M.sync_cmake_profiles()
     local doc = M.get().cmake
     local added = 0
 
-    local function free_name(base)
+    local function free_name(base, kind)
         if not find_by_name(doc.profiles, base) then
             return base
         end
-        local name = base .. " (build)"
+        local tag = kind == "build" and "build" or "configure"
+        local name = ("%s (%s)"):format(base, tag)
         local index = 2
         while find_by_name(doc.profiles, name) do
-            name = ("%s (build %d)"):format(base, index)
+            name = ("%s (%s %d)"):format(base, tag, index)
             index = index + 1
         end
         return name
+    end
+
+    --- The profile name for a preset: its `displayName` with macros expanded,
+    --- else the preset name itself.
+    ---@param preset OrchCMakePreset
+    ---@return string
+    local function profile_name(preset)
+        local display = preset.displayName
+        if type(display) == "string" then
+            display = vim.trim(display)
+            if display ~= "" then
+                return presets.expand(display, {
+                    source_dir = source_dir,
+                    source_parent_dir = vim.fs.dirname(source_dir),
+                    source_dir_name = vim.fs.basename(source_dir),
+                    file_dir = preset._file_dir,
+                    preset_name = preset.name,
+                    env = vim.fn.environ(),
+                })
+            end
+        end
+        return preset.name
     end
 
     local function find_imported(kind, preset_name)
@@ -659,9 +688,8 @@ function M.sync_cmake_profiles()
 
     for _, preset in ipairs(presets.visible(discovered, "configure")) do
         if not find_imported("configure", preset.name) then
-            local existing = find_by_name(doc.profiles, preset.name)
             doc.profiles[#doc.profiles + 1] = {
-                name = existing and free_name(preset.name) or preset.name,
+                name = free_name(profile_name(preset), "configure"),
                 kind = "configure",
                 configure_preset = preset.name,
             }
@@ -675,9 +703,8 @@ function M.sync_cmake_profiles()
             if err then
                 M.report_error(("CMake preset %q: %s"):format(preset.name, err))
             else
-                local existing = find_by_name(doc.profiles, preset.name)
                 doc.profiles[#doc.profiles + 1] = {
-                    name = existing and free_name(preset.name) or preset.name,
+                    name = free_name(profile_name(preset), "build"),
                     kind = "build",
                     configure_preset = resolved and resolved.configurePreset,
                     build_preset = preset.name,

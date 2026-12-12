@@ -163,7 +163,7 @@
 --- fields are ignored, and the project toolchain is applied only when the
 --- preset does not already define a compiler or toolchain file.
 ---@class OrchCMakeSettings
----@field name? string Profile name (present on stored profiles).
+---@field name? string Profile name (present on stored profiles). Profiles imported from CMake presets are named after the preset `displayName`, falling back to its `name`; `configure_preset`/`build_preset` always keep the real preset names.
 ---@field toolchain? string Toolchain name used for configure/build.
 ---@field configure_preset? string CMake configure preset name.
 ---@field build_preset? string CMake build preset name.

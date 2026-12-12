@@ -175,7 +175,7 @@ h.write(root .. "/CMakePresets.json", [[{
   "version": 3,
   "configurePresets": [
     { "name": "base", "hidden": true, "generator": "Ninja" },
-    { "name": "dev", "inherits": "base", "binaryDir": "${sourceDir}/build" }
+    { "name": "dev", "displayName": "Dev (Ninja)", "inherits": "base", "binaryDir": "${sourceDir}/build" }
   ],
   "buildPresets": [ { "name": "dev-build", "configurePreset": "dev" } ]
 }]])
@@ -185,6 +185,7 @@ choose = function() return 2 end
 select.select_cmake_preset({ kind = "configure", on_select = function(p) picked = p end })
 h.check("preset picker is shown", #calls == 1, #calls)
 h.check("hidden presets are marked", calls[1] and label(calls[1], 1):find("(hidden)", 1, true) ~= nil, calls[1] and label(calls[1], 1))
+h.check("the preset displayName is shown", calls[1] and label(calls[1], 2):find("Dev (Ninja)", 1, true) ~= nil, calls[1] and label(calls[1], 2))
 h.eq("choosing returns the preset", picked and picked.name, "dev")
 reset()
 select.select_cmake_preset({ kind = "build", on_select = function(p) picked = p end })

@@ -84,4 +84,59 @@ local reloaded = state.cmake_profile("debug")
 eq(reloaded.kind, "configure", "kind survives reload")
 eq(reloaded.configure_preset, "debug", "configure preset survives reload")
 
+-- displayName becomes the profile name; preset keys keep the real names ------
+local root2 = vim.fn.tempname()
+vim.fn.delete(root2, "rf")
+vim.fn.mkdir(root2 .. "/proj", "p")
+write(root2 .. "/proj/CMakePresets.json", [[
+{
+  "version": 6,
+  "configurePresets": [
+    { "name": "debug", "displayName": "Debug (Ninja)", "generator": "Ninja" },
+    { "name": "release", "generator": "Ninja" },
+    { "name": "macros", "displayName": "Build for ${sourceDirName}" }
+  ],
+  "buildPresets": [
+    { "name": "debug-build", "displayName": "Debug (Ninja)", "configurePreset": "debug" }
+  ]
+}
+]])
+
+require("orchlaunch").create_project(root2)
+state.set_cmake_source_dir("${workspace}/proj")
+eq(state.sync_cmake_profiles(), 4, "imported every subdirectory preset")
+
+local named = state.cmake_profile("Debug (Ninja)")
+assert(named, "profile is named after the preset displayName")
+eq(named.configure_preset, "debug", "displayName profile keeps the real preset name")
+assert(state.cmake_profile("debug") == nil, "the preset name is not used when a displayName exists")
+
+local named_build = state.cmake_profile("Debug (Ninja) (build)")
+assert(named_build, "a colliding build preset is disambiguated with its kind")
+eq(named_build.build_preset, "debug-build", "disambiguated build profile keeps its preset")
+eq(named_build.configure_preset, "debug", "disambiguated build profile resolves its configure preset")
+
+eq(state.cmake_profile("release").configure_preset, "release", "a preset without displayName keeps its name")
+eq(state.cmake_profile("Build for proj").configure_preset, "macros", "displayName macros are expanded")
+
+eq(state.sync_cmake_profiles(), 0, "displayName import is idempotent (matched by preset, not by name)")
+
+-- A later displayName edit does not rename or duplicate an imported profile.
+write(root2 .. "/proj/CMakePresets.json", [[
+{
+  "version": 6,
+  "configurePresets": [
+    { "name": "debug", "displayName": "Debug", "generator": "Ninja" },
+    { "name": "release", "generator": "Ninja" },
+    { "name": "macros", "displayName": "Build for ${sourceDirName}" }
+  ],
+  "buildPresets": [
+    { "name": "debug-build", "displayName": "Debug (Ninja)", "configurePreset": "debug" }
+  ]
+}
+]])
+state.refresh_presets()
+eq(state.sync_cmake_profiles(), 0, "a renamed displayName adds no profile")
+eq(state.cmake_profile("Debug") == nil, true, "the existing profile is not renamed")
+
 print("\nALL PASS: preset sync")
