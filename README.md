@@ -312,6 +312,24 @@ and `CMakePresets.json`), resolved like any path. The configure `-S`,
 working directory, base for a relative `build_dir` and preset discovery all
 follow it.
 
+### vcpkg manifest — `vcpkg.json`
+
+`:OrchLaunchVcpkg` (or **vcpkg manifest** in the menu) opens a nui.nvim menu
+for the project's manifest: dependencies with their features/constraints, add
+and remove ports, `name`/`version`/`builtin-baseline`/`description`, a
+`builtin-baseline ← VCPKG_ROOT` shortcut, and **Configure CMake** — which is
+where the vcpkg toolchain installs the manifest (the output lands in the CMake
+output window). The manifest is looked up next to the CMake project
+(`cmake.source_dir`), else in the `.orch` root, else in the cwd; when there is
+none, the menu offers to create one.
+
+Edits are written immediately and atomically, so the next configure sees them.
+A bare port stays a plain string entry until you give it features or a
+`version>=` constraint, and everything the menu does not model is preserved.
+vcpkg allows comments in the manifest; the parsed document is written back
+without them (the menu says so when it finds one). nui.nvim is optional — the
+same screens render through the keyboard picker when it is not installed.
+
 ### Run configurations — `run_configurations.json`
 
 ```json
@@ -458,6 +476,7 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
+| `:OrchLaunchVcpkg` | Manage the vcpkg manifest (nui menu) |
 | `:OrchLaunchCMakeProject` | Set the CMake project directory |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |

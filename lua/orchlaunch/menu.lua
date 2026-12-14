@@ -185,6 +185,7 @@ local function actions()
         { label = "Toolchains", run = cmd("OrchLaunchToolchains") },
         { label = "External tools", run = cmd("OrchLaunchExternalTools") },
         { label = "CMake profiles", run = cmd("OrchLaunchCMake") },
+        { label = "vcpkg manifest", run = cmd("OrchLaunchVcpkg") },
         { label = "Reload .orch files", run = cmd("OrchLaunchReload") },
         { label = "Preflight check", run = cmd("OrchLaunchCheck") },
     }

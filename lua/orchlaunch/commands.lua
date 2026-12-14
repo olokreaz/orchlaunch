@@ -454,6 +454,12 @@ function M.register()
         })
     end, { desc = "Manage CMake profiles" })
 
+    vim.api.nvim_create_user_command("OrchLaunchVcpkg", function()
+        -- Works without an .orch project: the manifest is found next to the
+        -- CMake project, in the .orch root, or in the cwd.
+        require("orchlaunch.ui.vcpkg_menu").open()
+    end, { desc = "Manage the vcpkg manifest" })
+
     vim.api.nvim_create_user_command("OrchLaunchCMakeProject", function()
         if not ensure_loaded() then return end
         require("orchlaunch").edit("cmake_settings")

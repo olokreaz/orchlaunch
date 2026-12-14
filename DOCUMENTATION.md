@@ -656,6 +656,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchExternalTools` | Manage external tools |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles |
+| `:OrchLaunchVcpkg` | Manage the vcpkg manifest (nui menu) |
 | `:OrchLaunchCMakeProject` | Set the CMake project directory (`cmake.source_dir`) |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
@@ -779,6 +780,27 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Target resolution for native/remote: prefer File API artifact (absolute/relative resolved), fallback to filesystem search in build dir for common names.
 - Legacy flat `cmake` object auto-migrated to single profile named `Default`.
 
+### vcpkg manifest
+- `:OrchLaunchVcpkg` opens a **nui.nvim menu** (`orchlaunch.ui.menu`, the action
+  sibling of the picker): dependencies with their features/`version>=`/platform
+  hints, `Add dependency…`, `Manifest fields…` (name, version\*, description,
+  `builtin-baseline`, plus a `builtin-baseline ← VCPKG_ROOT` shortcut when the
+  checkout is a git repo), `Configure CMake (vcpkg install)` and
+  `Open vcpkg.json`. Keys: `<CR>` select, `a` add, `d` remove, `o` open the raw
+  file, `x` configure, `<Esc>`/`q` close; the border footer always lists them.
+- Manifest lookup: the CMake project directory (`cmake.source_dir`), else the
+  `.orch` root, else the cwd. With no `vcpkg.json`, the menu offers to create
+  one (name + `0.1.0` + `$schema`).
+- Model in `orchlaunch.vcpkg`: JSON-with-comments parsing (vcpkg allows `//`
+  and `/* */`; a rewrite drops them and the menu warns once), normalized
+  dependency entries (a bare string stays a string until features/constraints
+  are added, then it becomes the object form), `set_field` for manifest fields,
+  and atomic writes through `config.save` with `$schema` ensured. Empty
+  `dependencies`/`overrides` are dropped, because vcpkg expects lists there.
+- The screens are pure item builders (`ui.vcpkg_menu.screens`), so they are
+  testable without rendering; nui.nvim stays optional — without it the same
+  menus go through the keyboard picker and prompts through `vim.ui.input`.
+
 ### UI
 - Configuration editing is plain JSON buffers (see *UI* at the top): highlight,
   fold, undo and your other plugins just work.
@@ -798,6 +820,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchExternalTools` — manage external tools
 - `:OrchLaunchExternalTool <name>` — run external tool
 - `:OrchLaunchCMake` — manage CMake profiles
+- `:OrchLaunchVcpkg` — manage the vcpkg manifest (`vcpkg.json`)
 - `:OrchLaunchCMakeProject` — set CMake project directory (cmake.source_dir)
 - `:OrchLaunchImportCMakePresets` — import CMake presets as disabled profiles
 - `:OrchLaunchLoadCMake` — configure and load CMake targets

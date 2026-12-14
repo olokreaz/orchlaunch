@@ -8,6 +8,16 @@ top of it.
 
 ### Added
 
+- **vcpkg manifest menu** — `:OrchLaunchVcpkg` opens a nui.nvim menu for the
+  project's `vcpkg.json`: dependencies with their features/`version>=`
+  constraints, add/remove ports, manifest fields (`name`, `version*`,
+  `description`, `builtin-baseline` with a `← VCPKG_ROOT` shortcut), **Configure
+  CMake** (where the vcpkg toolchain installs the manifest, into the CMake
+  output window) and the raw file. `orchlaunch.vcpkg` parses the manifest with
+  vcpkg's comment allowance, keeps a bare port a plain string until it needs
+  features or a constraint, and writes atomically. nui.nvim is optional: the
+  same screens fall back to the keyboard picker, prompts to `vim.ui.input`.
+
 - **clangd integration (CLion-style indexing)** — the CMake File API compile
   commands are fed to clangd through the LSP `compilationDatabaseChanges`
   extension, so the project is indexable with or without a
