@@ -112,7 +112,45 @@ h.eq("with the requested name", vcpkg.get_field(created, "name"), "fresh-demo")
 h.eq("and a starting version", vcpkg.get_field(created, "version"), "0.1.0")
 h.check("creating again loads instead", vcpkg.create(root .. "/fresh", "other") ~= nil)
 
--- 6. the menu seam -----------------------------------------------------------
+-- 6. search and the catalogue ------------------------------------------------
+h.eq("rank: exact first", vcpkg.rank({ "sqlite3", "sqlite", "sql" }, "sql")[1], "sql")
+h.eq("rank: prefix before substring", table.concat(vcpkg.rank({ "libsql", "sqlite3" }, "sql"), ","), "sqlite3,libsql")
+h.check("rank: subsequence", vim.tbl_contains(vcpkg.rank({ "abseil", "fmt" }, "absl"), "abseil"))
+h.eq("rank: no match", #vcpkg.rank({ "fmt", "sdl2" }, "zzz"), 0)
+h.eq("rank: empty query keeps everything", #vcpkg.rank({ "a", "b" }, ""), 2)
+
+local checkout = h.tempdir()
+local function add_port(name, description, version)
+    h.write(checkout .. "/ports/" .. name .. "/vcpkg.json", vim.json.encode({
+        name = name,
+        version = version or "1.0.0",
+        description = description,
+    }))
+end
+add_port("abseil", "Abseil C++ Common Libraries")
+add_port("sqlite3", "SQLite is a software library that implements a self-contained SQL database engine.")
+add_port("zlib", "A compression library")
+
+local previous_root = vim.env.VCPKG_ROOT
+vim.env.VCPKG_ROOT = checkout
+vcpkg.reset_catalogue()
+
+h.eq("the catalogue lists the ports", table.concat(vcpkg.ports(), ","), "abseil,sqlite3,zlib")
+h.eq("a port can be described", vcpkg.describe("abseil").description, "Abseil C++ Common Libraries")
+h.eq("its version is read", vcpkg.describe("abseil").version, "1.0.0")
+h.eq("an unknown port has no description", vcpkg.describe("nope"), nil)
+h.eq("searching returns matches", (vcpkg.search("sqlite"))[1].name, "sqlite3")
+h.contains("searching carries the description", (vcpkg.search("sqlite"))[1].description, "SQL database engine")
+h.eq("searching is case-insensitive", (vcpkg.search("ZLib"))[1].name, "zlib")
+h.eq("searching matches descriptions too", (vcpkg.search("compression"))[1].name, "zlib")
+local matches, total = vcpkg.search("")
+h.check("an empty query lists everything", #matches == 3 and total == 3, tostring(total))
+h.eq("the catalogue index is reused", select(2, vcpkg.index()), 3)
+
+vim.env.VCPKG_ROOT = previous_root
+vcpkg.reset_catalogue()
+
+-- 7. the menu seam -----------------------------------------------------------
 local menu = require("orchlaunch.ui.menu")
 h.check("the nui backend is used when nui is installed", menu.backend() == "nui" or menu.backend() == "picker")
 h.eq("a feature list is parsed", table.concat(menu.parse_list("ssl, zstd  compression"), ","), "ssl,zstd,compression")
@@ -188,5 +226,225 @@ end
 local after = vcpkg.load(manifest.path)
 h.eq("the baseline is gone from the file", vcpkg.get_field(after, "builtin-baseline"), nil)
 h.check("the manifest still parses", after ~= nil)
+
+-- 8. the versions database ---------------------------------------------------
+local versions_dir = checkout .. "/versions"
+h.write(versions_dir .. "/l-/libcurl.json", vim.json.encode({
+    versions = {
+        { ["version-string"] = "8.7.1", ["port-version"] = 2, ["git-tree"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { ["version-semver"] = "8.6.0", ["port-version"] = 0, ["git-tree"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+    },
+}))
+
+h.write(
+    checkout .. "/ports/libcurl/vcpkg.json",
+    vim.json.encode({
+        name = "libcurl",
+        version = "8.7.1",
+        description = "A client-side URL transfer library",
+        homepage = "https://curl.se",
+        ["default-features"] = { "ssl" },
+        features = {
+            ssl = { description = "TLS support" },
+            http2 = { description = "HTTP/2 support" },
+        },
+    })
+)
+
+vim.env.VCPKG_ROOT = checkout
+vcpkg.reset_catalogue()
+
+local versions = vcpkg.versions("libcurl")
+h.eq("the versions database is read", #versions, 2)
+h.eq("the newest version comes first", versions[1].version, "8.7.1")
+h.eq("a port revision is printed vcpkg style", versions[1].label, "8.7.1#2")
+h.eq("the scheme is kept", versions[1].scheme, "version-string")
+h.eq("a plain version has no revision", versions[2].label, "8.6.0")
+h.eq("the git-tree is available", versions[2].git_tree:sub(1, 4), "bbbb")
+h.eq("a port without a versions entry has none", #vcpkg.versions("abseil"), 0)
+h.eq("a port with no features reports none", #(vcpkg.port("abseil").features), 0)
+h.eq("an unknown port has no details", vcpkg.port("nope"), nil)
+
+local libcurl = vcpkg.port("libcurl")
+h.check("the port details are read", libcurl ~= nil)
+h.eq("its description", libcurl.description, "A client-side URL transfer library")
+h.eq("its homepage", libcurl.homepage, "https://curl.se")
+h.eq("its declared features", table.concat(vim.tbl_map(function(f)
+    return f.name
+end, libcurl.features), ","), "http2,ssl")
+h.eq("a feature carries its description", libcurl.features[2].description, "TLS support")
+h.eq("its default features", table.concat(libcurl.default_features, ","), "ssl")
+
+-- 9. constraints --------------------------------------------------------------
+local constrained_manifest = vcpkg.load(manifest.path)
+h.check("the manifest reloads for constraint work", constrained_manifest ~= nil)
+h.check("a version constraint can be set", (vcpkg.set_constraint(constrained_manifest, "fmt", { version = "10.2.1" })))
+local _, fmt_entry = vcpkg.find(constrained_manifest, "fmt")
+h.eq("the string entry became an object", type(fmt_entry), "table")
+h.eq("with the constraint", fmt_entry["version>="], "10.2.1")
+h.eq("and the bare name", fmt_entry.name, "fmt")
+
+vcpkg.set_constraint(constrained_manifest, "fmt", { version = vcpkg.CLEAR })
+local _, fmt_again = vcpkg.find(constrained_manifest, "fmt")
+h.eq("clearing the last constraint restores the string form", fmt_again, "fmt")
+
+h.check("default-features can be turned off", (vcpkg.set_constraint(constrained_manifest, "zlib", { default_features = false })))
+local _, zlib_entry = vcpkg.find(constrained_manifest, "zlib")
+h.eq("false is written, not dropped", zlib_entry["default-features"], false)
+vcpkg.set_constraint(constrained_manifest, "zlib", { host = true, platform = "!windows" })
+local _, zlib_host = vcpkg.find(constrained_manifest, "zlib")
+h.eq("host is written", zlib_host.host, true)
+h.eq("platform is written", zlib_host.platform, "!windows")
+h.check("an unknown dependency is refused", not (vcpkg.set_constraint(constrained_manifest, "nope", { host = true })))
+
+-- 10. overrides ---------------------------------------------------------------
+h.eq("pinning writes an override", (vcpkg.set_override(constrained_manifest, "zlib", "1.2.13", 1)), true)
+h.eq("the pin is readable", vcpkg.override_version(constrained_manifest, "zlib"), "1.2.13")
+local _, pinned_entry = vcpkg.find_override(constrained_manifest, "zlib")
+h.eq("the port revision is kept", pinned_entry["port-version"], 1)
+h.eq("one override", #vcpkg.overrides(constrained_manifest), 1)
+h.eq("the override record", vcpkg.overrides(constrained_manifest)[1].version, "1.2.13")
+
+h.eq("re-pinning replaces instead of appending", (vcpkg.set_override(constrained_manifest, "zlib", "1.2.12")), true)
+h.eq("still one override", #vcpkg.overrides(constrained_manifest), 1)
+h.eq("with the new version", vcpkg.overrides(constrained_manifest)[1].version, "1.2.12")
+h.eq("a replacement drops the revision", vcpkg.overrides(constrained_manifest)[1].port_version, nil)
+h.check("an empty version is refused", not (vcpkg.set_override(constrained_manifest, "zlib", "  ")))
+
+-- A pin that contradicts a `version>=` constraint: the override wins, so the
+-- constraint is removed instead of leaving two versions in the file.
+h.check("the constraint can be set again", (vcpkg.set_constraint(constrained_manifest, "zlib", { version = "1.2.11" })))
+vcpkg.set_override(constrained_manifest, "zlib", "1.2.13")
+local _, zlib_pinned = vcpkg.find(constrained_manifest, "zlib")
+h.eq("pinning drops the version>= constraint", zlib_pinned["version>="], nil)
+
+h.check("the manifest with an override saves", (vcpkg.save(constrained_manifest)))
+local pinned_raw = h.read(constrained_manifest.path)
+h.check("overrides reach the file", pinned_raw:find('"overrides"', 1, true) ~= nil, pinned_raw)
+local pinned_loaded = vcpkg.load(constrained_manifest.path)
+h.eq("and survive a reload", vcpkg.override_version(pinned_loaded, "zlib"), "1.2.13")
+
+h.eq("unpinning removes the entry", vcpkg.remove_override(pinned_loaded, "zlib"), true)
+h.eq("a second unpin is a no-op", vcpkg.remove_override(pinned_loaded, "zlib"), false)
+h.check("the manifest saves without overrides", (vcpkg.save(pinned_loaded)))
+h.check("no empty overrides key is written", h.read(pinned_loaded.path):find('"overrides"', 1, true) == nil)
+
+-- 11. search scoring ----------------------------------------------------------
+h.eq("a query splits into words", table.concat(vcpkg.tokens("boost  filesystem,ver"), ","), "boost,filesystem,ver")
+h.eq("+ stays part of a name", table.concat(vcpkg.tokens("poco++"), ","), "poco++")
+h.eq("no tokens for punctuation only", #vcpkg.tokens("  ,, "), 0)
+
+h.eq("a name hit outranks a description hit",
+    vcpkg.score("sqlite", "sqlite3", "a database") > vcpkg.score("sqlite", "other", "an sqlite wrapper"), true)
+local multi = select(2, vcpkg.search("sql database"))
+h.eq("a two-word query matches a name AND a description", vcpkg.search("sql database")[1].name, "sqlite3")
+h.eq("only that port matches both words", multi, 1)
+h.eq("a description word prefix matches", vcpkg.search("compress")[1].name, "zlib")
+h.eq("two description words match", vcpkg.search("url transfer")[1].name, "libcurl")
+local loose, loose_total = vcpkg.search("transfer database")
+h.eq("a query no port satisfies fully falls back to partial matches", loose_total, 2)
+h.check("the partial matches are the ports that own the words",
+    (loose[1].name == "libcurl" or loose[1].name == "sqlite3") and #loose == 2, vim.inspect(loose))
+h.eq("a query matching nothing stays empty", select(2, vcpkg.search("zzzqqq")), 0)
+h.eq("search results carry a score", type(vcpkg.search("zlib")[1].score), "number")
+
+-- 12. installed versions ------------------------------------------------------
+local status_text = table.concat({
+    "Package: zlib",
+    "Version: 1.2.13",
+    "Architecture: x64-linux",
+    "",
+    "Package: fmt",
+    "Version: 10.2.1",
+    "Architecture: x64-linux",
+    "",
+}, "\n")
+local parsed = vcpkg.parse_status(status_text)
+h.eq("the status file is parsed", parsed.zlib, "1.2.13")
+h.eq("more than one package is parsed", parsed.fmt, "10.2.1")
+h.eq("an empty status file is empty", #vim.tbl_keys(vcpkg.parse_status("")), 0)
+
+local install_root = h.tempdir()
+h.write(install_root .. "/vcpkg_installed/vcpkg/status", status_text)
+local project_dir = vim.fn.getcwd()
+vim.cmd("cd " .. vim.fn.fnameescape(install_root))
+vcpkg.reset_installed()
+h.eq("the install tree is found from the project dir", vcpkg.installed_version("zlib"), "1.2.13")
+h.check("an uninstalled port has no version", vcpkg.installed_version("sqlite3") == nil)
+vim.cmd("cd " .. vim.fn.fnameescape(project_dir))
+vcpkg.reset_installed()
+
+-- 13. the new screens ---------------------------------------------------------
+local screens = require("orchlaunch.ui.vcpkg_menu").screens
+
+local function find_item(items, label)
+    for _, item in ipairs(items) do
+        if item.label == label then
+            return item
+        end
+    end
+    return nil
+end
+
+local port_screen = screens.port(manifest, "libcurl")
+h.contains("the port screen names the port", labels(port_screen), "Add libcurl")
+h.contains("it offers the features", labels(port_screen), "Features…")
+h.contains("it offers a version constraint", labels(port_screen), "Add with version>=…")
+h.contains("it offers an exact pin", labels(port_screen), "Add pinned to an exact version…")
+h.contains("it shows the homepage", labels(port_screen), "Open homepage")
+
+local feature_screen = screens.features("libcurl", { ssl = true })
+h.contains("the feature picker marks a selected feature", labels(feature_screen), "[x] ssl")
+h.contains("and an unselected one", labels(feature_screen), "[ ] http2")
+h.contains("it offers a typed feature", labels(feature_screen), "Custom feature…")
+h.eq("its hint says the feature is a default", find_item(feature_screen, "[ ] http2").hint, "HTTP/2 support")
+
+local version_screen = screens.versions("libcurl", "8.6.0")
+h.eq("the version picker starts with the typed escape hatch", version_screen[1].label, "type a version by hand…")
+h.eq("it lists the versions", version_screen[2].label, "8.7.1#2")
+h.eq("and marks the current one", version_screen[3].hint:find("current", 1, true) ~= nil, true)
+
+local override_manifest = vcpkg.load(constrained_manifest.path)
+h.check("the override manifest reloads", override_manifest ~= nil)
+vcpkg.set_override(override_manifest, "boost", "1.84.0")
+local override_screen = screens.overrides(override_manifest)
+h.contains("the overrides screen lists the pin", labels(override_screen), "boost")
+h.contains("the overrides screen can pin another port", labels(override_screen), "Pin a dependency to an exact version…")
+h.eq("the pin item carries the override", find_item(override_screen, "boost").override.name, "boost")
+
+local boost
+for _, dependency in ipairs(vcpkg.dependencies(override_manifest)) do
+    if dependency.name == "boost" then
+        boost = dependency
+    end
+end
+h.check("the boost dependency exists", boost ~= nil)
+
+-- A dependency can carry both a pin and a `version>=` at once only in the
+-- screens' eyes: pinning through the UI drops the constraint, so set it here to
+-- exercise both rows.
+vcpkg.set_constraint(override_manifest, "boost", { version = "1.84.0" })
+for _, dependency in ipairs(vcpkg.dependencies(override_manifest)) do
+    if dependency.name == "boost" then
+        boost = dependency
+    end
+end
+
+local dependency_screen = screens.dependency(override_manifest, boost)
+h.contains("a dependency screen shows its pin", labels(dependency_screen), "Remove version pin")
+h.contains("and the version picker", labels(dependency_screen), "Version constraint (version>=)…")
+h.contains("and its features", labels(dependency_screen), "Features…")
+
+local clear_constraint = find_item(dependency_screen, "Clear version constraint")
+h.check("a dependency with version>= offers to clear it", clear_constraint ~= nil)
+if clear_constraint then
+    clear_constraint.run()
+    local reloaded_boost = vcpkg.load(override_manifest.path)
+    local _, record = vcpkg.find(reloaded_boost, "boost")
+    h.eq("clearing the constraint is saved", type(record) == "table" and record["version>="] or nil, nil)
+end
+
+vim.env.VCPKG_ROOT = previous_root
+vcpkg.reset_catalogue()
 
 h.done("vcpkg manifest screen")

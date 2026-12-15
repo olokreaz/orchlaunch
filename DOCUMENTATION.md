@@ -782,12 +782,43 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 
 ### vcpkg manifest
 - `:OrchLaunchVcpkg` opens a **nui.nvim menu** (`orchlaunch.ui.menu`, the action
-  sibling of the picker): dependencies with their features/`version>=`/platform
-  hints, `Add dependency…`, `Manifest fields…` (name, version\*, description,
-  `builtin-baseline`, plus a `builtin-baseline ← VCPKG_ROOT` shortcut when the
-  checkout is a git repo), `Configure CMake (vcpkg install)` and
-  `Open vcpkg.json`. Keys: `<CR>` select, `a` add, `d` remove, `o` open the raw
-  file, `x` configure, `<Esc>`/`q` close; the border footer always lists them.
+  sibling of the picker) for the project's `vcpkg.json`: `Dependencies (N)`,
+  `Add dependency…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`
+  (name, version\*, description, `builtin-baseline` + `builtin-baseline ←
+  VCPKG_ROOT`), `Configure CMake (vcpkg install)`, `Open vcpkg.json`, `Keys &
+  help`. Keys: `<CR>` select, `a` add, `/` find, `f` features, `v` versions,
+  `d` remove/unpin, `o` open the raw file, `x` configure, `?` keys,
+  `<Esc>`/`q` close; the border footer always lists them.
+- **Adding** a port goes through the searchable catalogue (`$VCPKG_ROOT/ports`),
+  then a **port screen** where the dependency is configured before it is
+  written: plain `Add`, `Features…` (the port manifest's real feature set as a
+  `[x]`/`[ ]` toggle list with each feature's description and a `default`
+  marker, plus `Custom feature…`), `Add with version>=…`, `Add pinned to an
+  exact version…` (writes `overrides`) and `Open homepage`. Ports already in the
+  manifest are hidden from the list.
+- **Search** (`orchlaunch.vcpkg.search`) scores every query word against BOTH
+  the port name and its description: name exact → prefix → substring →
+  subsequence, description word-start (so `compress` finds "A compression
+  library") → substring. All words must match (AND) for a port to qualify; when
+  nothing matches every word, the ports matching the most words are returned
+  instead of an empty list. The pure scorer (`M.score`, `M.tokens`, `M.rank`)
+  is exported and tested without a checkout.
+- **Versions** follow vcpkg's own levels. `Version constraint (version>=)…` and
+  `Pin exact version (override)…` both pick from the local versions database
+  (`$VCPKG_ROOT/versions/<letter>-/<port>.json`, newest first, port revisions
+  shown as `1.2.11#9`, the current value marked), with a `type a version by
+  hand…` escape hatch when the database has no entry. Pinning writes
+  `overrides` (with `port-version` when the revision is not 0) and drops a
+  contradicting `version>=` from the same port; unpinning is its own action and
+  `Overrides (N)` lists/removes pins. `default-features`, `host` and `platform`
+  are edited from the dependency screen (`set_constraint` with the `M.CLEAR`
+  sentinel for removals; the entry collapses back to a bare string when the last
+  constraint goes away).
+- **Installed state**: the dependency list and screens read the vcpkg `status`
+  file of the project's install tree (`vcpkg_installed/vcpkg/status`, per-triplet
+  trees, `$VCPKG_ROOT/installed/vcpkg/status`) and show `installed <version>` /
+  `[installed <version>]`, so the manifest and what is actually built are
+  visible side by side.
 - Manifest lookup: the CMake project directory (`cmake.source_dir`), else the
   `.orch` root, else the cwd. With no `vcpkg.json`, the menu offers to create
   one (name + `0.1.0` + `$schema`).
@@ -795,11 +826,15 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   and `/* */`; a rewrite drops them and the menu warns once), normalized
   dependency entries (a bare string stays a string until features/constraints
   are added, then it becomes the object form), `set_field` for manifest fields,
-  and atomic writes through `config.save` with `$schema` ensured. Empty
-  `dependencies`/`overrides` are dropped, because vcpkg expects lists there.
-- The screens are pure item builders (`ui.vcpkg_menu.screens`), so they are
-  testable without rendering; nui.nvim stays optional — without it the same
-  menus go through the keyboard picker and prompts through `vim.ui.input`.
+  overrides/constraints/versions/port-details readers, and atomic writes through
+  `config.save` with `$schema` ensured. Empty `dependencies`/`overrides` are
+  dropped, because vcpkg expects lists there.
+- The screens are pure item builders (`ui.vcpkg_menu.screens`: `main`,
+  `dependencies`, `dependency`, `port`, `features`, `versions`, `overrides`,
+  `fields`, `help`), so they are testable without rendering; nui.nvim stays
+  optional — without it the same menus go through the keyboard picker,
+  prompts through `vim.ui.input`, and the searchable lists (catalogue, versions,
+  find dependency) are `ui/finder.lua` in both cases.
 
 ### UI
 - Configuration editing is plain JSON buffers (see *UI* at the top): highlight,

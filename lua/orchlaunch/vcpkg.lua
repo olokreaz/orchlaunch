@@ -358,6 +358,39 @@ function M.remove_dependency(manifest, name)
     return false
 end
 
+--- Collapses an object entry back to the bare string form when `name` is all
+--- that is left, so removing the last constraint does not reshape the file.
+---@param manifest OrchVcpkgManifest
+---@param name string
+local function collapse(manifest, name)
+    local index, entry = M.find(manifest, name)
+    if not index or type(entry) ~= "table" then
+        return
+    end
+    for key in pairs(entry) do
+        if key ~= "name" then
+            return
+        end
+    end
+    manifest.data.dependencies[index] = name
+end
+
+--- The object form of a dependency, upgrading a bare string in place.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@return table? entry
+local function object_entry(manifest, name)
+    local index, entry = M.find(manifest, name)
+    if not index then
+        return nil
+    end
+    if type(entry) == "string" then
+        entry = { name = entry }
+        manifest.data.dependencies[index] = entry
+    end
+    return entry
+end
+
 --- Sets the feature list of a dependency, converting a string entry to the
 --- object form when features are added and back when they are all removed.
 ---@param manifest OrchVcpkgManifest
@@ -366,33 +399,194 @@ end
 ---@return boolean ok
 ---@return string? error
 function M.set_features(manifest, name, features)
-    local index, entry = M.find(manifest, name)
-    if not index then
+    local entry = object_entry(manifest, name)
+    if not entry then
         return false, ("%q is not a dependency"):format(name)
     end
 
     features = features or {}
-    if #features == 0 and type(entry) == "table" then
+    if #features == 0 then
         entry.features = nil
-        -- Back to the bare string form when `name` is all that is left.
-        local remaining = 0
-        for key in pairs(entry) do
-            if key ~= "name" then
-                remaining = remaining + 1
-            end
-        end
-        if remaining == 0 then
-            manifest.data.dependencies[index] = name
-        end
+        collapse(manifest, name)
         return true
     end
 
-    if type(entry) == "string" then
-        manifest.data.dependencies[index] = { name = entry, features = vim.deepcopy(features) }
-    else
-        entry.features = vim.deepcopy(features)
-    end
+    entry.features = vim.deepcopy(features)
     return true
+end
+
+-- ============================================================================
+-- Per-dependency constraints
+-- ============================================================================
+
+--- Sentinel: passing it as a constraint value REMOVES that key.
+---
+--- A plain `nil` cannot carry "remove" in a Lua table (it means "not there"),
+--- and `false` is a meaningful value for `default-features`/`host`.
+M.CLEAR = setmetatable({}, {
+    __tostring = function()
+        return "vcpkg.CLEAR"
+    end,
+})
+
+--- User-facing constraint name -> manifest key.
+local CONSTRAINT_KEYS = {
+    version = "version>=",
+    default_features = "default-features",
+    host = "host",
+    platform = "platform",
+}
+
+--- Keys `M.set_constraint` understands, in display order.
+M.CONSTRAINT_FIELDS = { "version", "default_features", "host", "platform" }
+
+--- Sets and/or clears constraints of one dependency.
+---
+--- `changes` maps a constraint name (`version`, `default_features`, `host`,
+--- `platform`) to its new value; `M.CLEAR` removes the key and an absent key is
+--- left alone. The entry is upgraded to the object form to write anything and
+--- collapsed back to a bare string when the last constraint goes away.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@param changes table<string, any>
+---@return boolean ok
+---@return string? error
+function M.set_constraint(manifest, name, changes)
+    local entry = object_entry(manifest, name)
+    if not entry then
+        return false, ("%q is not a dependency"):format(name)
+    end
+
+    for field, value in pairs(changes or {}) do
+        local key = CONSTRAINT_KEYS[field]
+        if key then
+            if value == M.CLEAR then
+                entry[key] = nil
+            elseif value ~= nil then
+                entry[key] = value
+            end
+        end
+    end
+
+    collapse(manifest, name)
+    return true
+end
+
+-- ============================================================================
+-- Version overrides (`overrides`)
+-- ============================================================================
+
+---@class OrchVcpkgOverride
+---@field name string
+---@field version string
+---@field port_version? integer
+---@field entry table the raw override object
+
+---@param manifest OrchVcpkgManifest
+---@return table[] overrides list (possibly empty)
+local function override_list(manifest)
+    local list = manifest and manifest.data and manifest.data.overrides
+    return type(list) == "table" and list or {}
+end
+
+--- Overrides in file order.
+---@param manifest OrchVcpkgManifest
+---@return OrchVcpkgOverride[]
+function M.overrides(manifest)
+    local out = {}
+    for _, entry in ipairs(override_list(manifest)) do
+        if type(entry) == "table" and type(entry.name) == "string" then
+            out[#out + 1] = {
+                name = entry.name,
+                version = tostring(entry.version or ""),
+                port_version = entry["port-version"],
+                entry = entry,
+            }
+        end
+    end
+    return out
+end
+
+--- Index of the override pinning `name`.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@return integer? index
+---@return table? entry
+function M.find_override(manifest, name)
+    for index, entry in ipairs(override_list(manifest)) do
+        if type(entry) == "table" and entry.name == name then
+            return index, entry
+        end
+    end
+    return nil
+end
+
+--- The version `name` is pinned to, if any.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@return string? version
+function M.override_version(manifest, name)
+    local _, entry = M.find_override(manifest, name)
+    return entry and entry.version or nil
+end
+
+--- Pins `name` to `version`, replacing an existing override.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@param version string
+---@param port_version? integer
+---@return boolean ok
+---@return string? error
+function M.set_override(manifest, name, version, port_version)
+    name = vim.trim(name or "")
+    version = vim.trim(version or "")
+    if name == "" or version == "" then
+        return false, "an override needs a port name and a version"
+    end
+
+    local entry = { name = name, version = version }
+    if type(port_version) == "number" and port_version > 0 then
+        entry["port-version"] = port_version
+    end
+
+    local index = M.find_override(manifest, name)
+    manifest.data = manifest.data or {}
+    local list = override_list(manifest)
+    if index then
+        list[index] = entry
+    else
+        list[#list + 1] = entry
+        manifest.data.overrides = list
+    end
+
+    -- A port pinned by an override does not need its `version>=` constraint to
+    -- agree: the override is what vcpkg resolves. Drop the constraint so the
+    -- manifest does not carry two contradictory versions.
+    local _, dependency = M.find(manifest, name)
+    if type(dependency) == "table" then
+        dependency["version>="] = nil
+        collapse(manifest, name)
+    end
+
+    return true
+end
+
+--- Removes the override of `name`.
+---@param manifest OrchVcpkgManifest
+---@param name string
+---@return boolean removed
+function M.remove_override(manifest, name)
+    local list = manifest and manifest.data and manifest.data.overrides
+    if type(list) ~= "table" then
+        return false
+    end
+    for index, entry in ipairs(list) do
+        if type(entry) == "table" and entry.name == name then
+            table.remove(list, index)
+            return true
+        end
+    end
+    return false
 end
 
 -- ============================================================================
@@ -451,6 +645,637 @@ function M.suggested_baseline()
     end
     local head = vim.trim(result.stdout or "")
     return head ~= "" and head or nil
+end
+
+-- ============================================================================
+-- The port catalogue ($VCPKG_ROOT/ports)
+-- ============================================================================
+
+local catalogue = {
+    names = nil,
+    described = {},
+    index = nil,
+    total = nil,
+    ports = {},
+    versions = {},
+    installed = nil,
+}
+
+--- The vcpkg checkout the catalogue is read from.
+---@return string?
+function M.root()
+    local root = vim.env.VCPKG_ROOT
+    if type(root) ~= "string" or root == "" or vim.fn.isdirectory(vim.fs.joinpath(root, "ports")) == 0 then
+        return nil
+    end
+    return root
+end
+
+--- Every port name in the local vcpkg checkout (cached for the session).
+---@return string[]
+function M.ports()
+    if catalogue.names then
+        return catalogue.names
+    end
+
+    local root = M.root()
+    if not root then
+        catalogue.names = {}
+        return catalogue.names
+    end
+
+    local names = {}
+    local ok, iterator = pcall(vim.fs.dir, vim.fs.joinpath(root, "ports"))
+    if ok and type(iterator) == "function" then
+        for name, kind in iterator do
+            if kind == "directory" then
+                names[#names + 1] = name
+            end
+        end
+    end
+    table.sort(names)
+    catalogue.names = names
+    return names
+end
+
+--- Drops the cached catalogue (after a vcpkg update, or in tests).
+function M.reset_catalogue()
+    catalogue = {
+        names = nil,
+        described = {},
+        index = nil,
+        total = nil,
+        ports = {},
+        versions = {},
+        installed = nil,
+    }
+end
+
+--- Drops only the cached install state (after a vcpkg install).
+function M.reset_installed()
+    catalogue.installed = nil
+end
+
+---@param manifest table
+---@return string
+local function manifest_description(manifest)
+    local description = manifest.description
+    if type(description) == "table" then
+        description = description[1]
+    end
+    if type(description) ~= "string" then
+        return ""
+    end
+    return vim.trim((description:gsub("%s+", " ")))
+end
+
+---@param manifest table
+---@return string?
+local function manifest_version(manifest)
+    return manifest.version
+        or manifest["version-semver"]
+        or manifest["version-string"]
+        or manifest["version-date"]
+end
+
+--- Reads every port manifest once (≈0.3 s for ~3 000 ports) and caches the
+--- result, so a search can match descriptions as well as names.
+---@return table<string, { description: string, version?: string }> index
+---@return integer total
+function M.index()
+    if catalogue.index then
+        return catalogue.index, catalogue.total or 0
+    end
+
+    local root = M.root()
+    if not root then
+        catalogue.index, catalogue.total = {}, 0
+        return catalogue.index, 0
+    end
+
+    local index = {}
+    local total = 0
+    for name, kind in vim.fs.dir(vim.fs.joinpath(root, "ports")) do
+        if kind == "directory" then
+            total = total + 1
+            local manifest = M.load(vim.fs.joinpath(root, "ports", name, M.FILE))
+            if manifest and type(manifest.data) == "table" then
+                index[name] = {
+                    description = manifest_description(manifest.data),
+                    version = manifest_version(manifest.data),
+                }
+            end
+        end
+    end
+
+    catalogue.index, catalogue.total = index, total
+    catalogue.names = nil
+    return index, total
+end
+
+--- Description/version/homepage of a port, read from its manifest on demand
+--- (or straight from the cached index).
+---@param name string
+---@return { description: string, version?: string, homepage?: string }?
+function M.describe(name)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    if catalogue.index then
+        return catalogue.index[name]
+    end
+    if catalogue.described[name] ~= nil then
+        return catalogue.described[name] or nil
+    end
+
+    local root = M.root()
+    if not root then
+        return nil
+    end
+
+    local manifest = M.load(vim.fs.joinpath(root, "ports", name, M.FILE))
+    local info
+    if manifest and manifest.exists and type(manifest.data) == "table" then
+        info = {
+            description = manifest_description(manifest.data),
+            version = manifest_version(manifest.data),
+            homepage = type(manifest.data.homepage) == "string" and manifest.data.homepage or nil,
+        }
+    end
+
+    catalogue.described[name] = info or false
+    return info
+end
+
+--- Everything the UI needs about one port: what it is, which version the
+--- checkout ships, its homepage, and its named feature set.
+---
+--- Features come from the port manifest (`features`, with their own
+--- descriptions) and `default-features` marks the ones the port enables by
+--- itself — that is the difference the feature picker has to show.
+---@param name string
+---@return { name: string, description: string, version?: string, homepage?: string, default_features: string[], features: { name: string, description: string }[] }?
+function M.port(name)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    if catalogue.ports[name] ~= nil then
+        return catalogue.ports[name] or nil
+    end
+
+    local root = M.root()
+    if not root then
+        return nil
+    end
+
+    local manifest = M.load(vim.fs.joinpath(root, "ports", name, M.FILE))
+    local port
+    if manifest and manifest.exists and type(manifest.data) == "table" then
+        local data = manifest.data
+        local features = {}
+        if type(data.features) == "table" then
+            for feature, definition in pairs(data.features) do
+                local description = ""
+                if type(definition) == "table" and type(definition.description) == "string" then
+                    description = vim.trim((definition.description:gsub("%s+", " ")))
+                end
+                features[#features + 1] = { name = feature, description = description }
+            end
+            table.sort(features, function(left, right)
+                return left.name < right.name
+            end)
+        end
+
+        local default_features = {}
+        if type(data["default-features"]) == "table" then
+            for _, feature in ipairs(data["default-features"]) do
+                if type(feature) == "string" then
+                    default_features[#default_features + 1] = feature
+                end
+            end
+        end
+
+        port = {
+            name = name,
+            description = manifest_description(data),
+            version = manifest_version(data),
+            homepage = type(data.homepage) == "string" and data.homepage or nil,
+            default_features = default_features,
+            features = features,
+        }
+    end
+
+    catalogue.ports[name] = port or false
+    return port
+end
+
+-- ============================================================================
+-- The versions database (`$VCPKG_ROOT/versions/<letter>-/<port>.json`)
+-- ============================================================================
+
+--- Where the versions file of `name` lives in the local checkout.
+---
+--- vcpkg stores one file per port under the first letter of the name plus a
+--- dash: `versions/z-/zlib.json`.
+---@param name string
+---@return string?
+function M.versions_path(name)
+    local root = M.root()
+    if not root or type(name) ~= "string" or name == "" then
+        return nil
+    end
+    return vim.fs.joinpath(root, "versions", name:sub(1, 1):lower() .. "-", name .. ".json")
+end
+
+--- Every version of `name` the checkout's versions database knows, newest
+--- first (that is the order vcpkg writes them in), with the port revision.
+---@param name string
+---@return { version: string, label: string, scheme: string, port_version?: integer, git_tree?: string }[]
+function M.versions(name)
+    if catalogue.versions[name] ~= nil then
+        return catalogue.versions[name]
+    end
+
+    local out = {}
+    local path = M.versions_path(name)
+    if path and vim.fn.filereadable(path) == 1 then
+        local ok, text = pcall(vim.fn.readfile, path)
+        if ok and type(text) == "table" then
+            local decoded_ok, decoded = pcall(vim.json.decode, table.concat(text, "\n"))
+            if decoded_ok and type(decoded) == "table" and type(decoded.versions) == "table" then
+                for _, record in ipairs(decoded.versions) do
+                    if type(record) == "table" then
+                        local version, scheme
+                        for _, key in ipairs(VERSION_FIELDS) do
+                            if type(record[key]) == "string" then
+                                version, scheme = record[key], key
+                                break
+                            end
+                        end
+                        if version then
+                            local port_version = tonumber(record["port-version"])
+                            out[#out + 1] = {
+                                version = version,
+                                scheme = scheme,
+                                port_version = port_version,
+                                git_tree = type(record["git-tree"]) == "string" and record["git-tree"] or nil,
+                                -- vcpkg prints a port revision as `1.2.11#9`.
+                                label = port_version and port_version > 0 and ("%s#%d"):format(version, port_version)
+                                    or version,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    catalogue.versions[name] = out
+    return out
+end
+
+-- ============================================================================
+-- Installed versions (the vcpkg `status` file)
+-- ============================================================================
+
+--- Parses a vcpkg `status` file: blank-line separated blocks with
+--- `Package:`/`Version:` lines.
+---@param text string
+---@return table<string, string> name -> installed version
+function M.parse_status(text)
+    local out, current = {}, nil
+    for line in (text or ""):gmatch("[^\n]+") do
+        if line:match("^%s*$") then
+            current = nil
+        elseif line:match("^Package:") then
+            local name = vim.trim(line:sub(9))
+            current = name ~= "" and name or nil
+        elseif line:match("^Version:") and current then
+            out[current] = vim.trim(line:sub(9))
+            current = nil
+        end
+    end
+    return out
+end
+
+--- Status files that can describe this project's install tree, best first:
+--- the manifest-mode tree under the source and build directories (vcpkg puts
+--- it in `vcpkg_installed`), then classic mode's `$VCPKG_ROOT/installed`.
+---@return string[]
+function M.status_candidates()
+    local out = {}
+    local roots = { M.dir() }
+    if state.is_loaded() then
+        local ok, cmake = pcall(require, "orchlaunch.cmake")
+        if ok and type(cmake) == "table" and type(cmake.binary_dir) == "function" then
+            local built = select(2, pcall(cmake.binary_dir))
+            if type(built) == "string" and built ~= "" and built ~= roots[1] then
+                roots[#roots + 1] = built
+            end
+        end
+    end
+
+    for _, dir in ipairs(roots) do
+        if type(dir) == "string" and dir ~= "" then
+            out[#out + 1] = vim.fs.joinpath(dir, "vcpkg_installed", "vcpkg", "status")
+            local ok, iterator = pcall(vim.fs.dir, vim.fs.joinpath(dir, "vcpkg_installed"))
+            if ok and type(iterator) == "function" then
+                for triplet, kind in iterator do
+                    if kind == "directory" then
+                        out[#out + 1] = vim.fs.joinpath(dir, "vcpkg_installed", triplet, "vcpkg", "status")
+                    end
+                end
+            end
+        end
+    end
+
+    local vcpkg_root = M.root()
+    if vcpkg_root then
+        out[#out + 1] = vim.fs.joinpath(vcpkg_root, "installed", "vcpkg", "status")
+    end
+
+    return out
+end
+
+--- Installed package versions, read from the first status file that exists
+--- (cached for the session — `M.reset_installed()` refreshes it).
+---@return table<string, string>
+function M.installed()
+    if catalogue.installed then
+        return catalogue.installed
+    end
+
+    local installed = {}
+    for _, path in ipairs(M.status_candidates()) do
+        if vim.fn.filereadable(path) == 1 then
+            local ok, lines = pcall(vim.fn.readfile, path)
+            if ok and type(lines) == "table" then
+                for name, version in pairs(M.parse_status(table.concat(lines, "\n"))) do
+                    installed[name] = installed[name] or version
+                end
+            end
+        end
+    end
+
+    catalogue.installed = installed
+    return installed
+end
+
+--- The installed version of one port, if the install tree is known.
+---@param name string
+---@return string? version
+function M.installed_version(name)
+    return M.installed()[name]
+end
+
+-- ============================================================================
+-- Search: scored on the NAME and on the DESCRIPTION
+-- ============================================================================
+
+--- Splits a query into lower-case tokens on whitespace/punctuation, so
+--- "boost filesystem", "boost,fs" and "boost-filesystem" all decompose into
+--- words `+`, `-` and `.` are kept: they are part of port names (`poco++`).
+---@param query string
+---@return string[]
+function M.tokens(query)
+    local out = {}
+    for token in ((query or ""):lower()):gmatch("[%w%+%-%.]+") do
+        out[#out + 1] = token
+    end
+    return out
+end
+
+--- How well `name` matches `query` taken as ONE needle.
+---
+--- exact → prefix → substring (earlier is better) → subsequence (≥3 chars).
+---@param query string lower-case
+---@param name string
+---@return integer? score nil when it does not match at all
+local function name_score(query, name)
+    local lower = name:lower()
+    if lower == query then
+        return 1000
+    end
+    if lower:sub(1, #query) == query then
+        return 700
+    end
+    local at = lower:find(query, 1, true)
+    if at then
+        return 400 - math.min(at, 50)
+    end
+    if #query >= 3 then
+        local position = 1
+        for index = 1, #query do
+            local found = lower:find(query:sub(index, index), position, true)
+            if not found then
+                return nil
+            end
+            position = found + 1
+        end
+        return 200
+    end
+    return nil
+end
+
+--- How well one token matches a name: exact → prefix → inside → subsequence.
+---@return integer? score
+local function token_in_name(token, name)
+    local lower = name:lower()
+    if lower == token then
+        return 300
+    end
+    if lower:sub(1, #token) == token then
+        return 220
+    end
+    if lower:find(token, 1, true) then
+        return 150
+    end
+    if #token >= 3 then
+        local position = 1
+        for index = 1, #token do
+            local found = lower:find(token:sub(index, index), position, true)
+            if not found then
+                return nil
+            end
+            position = found + 1
+        end
+        return 90
+    end
+    return nil
+end
+
+--- How well one token matches a description: at a word start → anywhere.
+---
+--- Word-start matching is what makes "compress" find "A compression library":
+--- a port's description rarely phrases the query the way the user types it.
+---@return integer? score
+local function token_in_description(token, description)
+    local lower = (description or ""):lower()
+    if lower == "" then
+        return nil
+    end
+    local from = 1
+    while true do
+        local at = lower:find(token, from, true)
+        if not at then
+            return nil
+        end
+        local before = at > 1 and lower:sub(at - 1, at - 1) or ""
+        if before == "" or not before:match("[%w]") then
+            return 70
+        end
+        from = at + 1
+    end
+end
+
+--- Scores `name`/`description` against `query`.
+---
+--- Every token has to match either the name or the description (AND), which
+--- is what makes a two-word query precise; a literal full-query hit on the name
+--- scores far higher than a per-word description hit, so names stay on top.
+---@param query string
+---@param name string
+---@param description? string
+---@return integer score sum of the best per-token hits
+---@return integer matched how many tokens matched
+---@return integer needed how many tokens the query had
+function M.score(query, name, description)
+    local needle = vim.trim((query or ""):lower())
+    local tokens = M.tokens(needle)
+    if needle == "" or #tokens == 0 then
+        return 0, 0, 0
+    end
+
+    local score = name_score(needle, name) or 0
+    local matched = 0
+    for _, token in ipairs(tokens) do
+        local best = token_in_name(token, name) or 0
+        local described = token_in_description(token, description) or 0
+        if described > best then
+            best = described
+        end
+        if best > 0 then
+            matched = matched + 1
+            score = score + best
+        end
+    end
+    if matched > 0 and ((description or ""):lower()):find(needle, 1, true) then
+        score = score + 60
+    end
+
+    return score, matched, #tokens
+end
+
+--- Ranks `names` against `query` by that same name score.
+---
+--- Pure, so the ordering is testable without a checkout.
+---@param names string[]
+---@param query string
+---@return string[] matches
+function M.rank(names, query)
+    local needle = vim.trim((query or ""):lower())
+    if needle == "" then
+        return names
+    end
+
+    local tokens = M.tokens(needle)
+    local scored = {}
+    for order, name in ipairs(names) do
+        local score = name_score(needle, name) or 0
+        local matched = 0
+        for _, token in ipairs(tokens) do
+            local best = token_in_name(token, name) or 0
+            if best > 0 then
+                matched = matched + 1
+                score = score + best
+            end
+        end
+        if score > 0 and (#tokens == 0 or matched > 0) then
+            scored[#scored + 1] = { name = name, score = score, order = order }
+        end
+    end
+
+    table.sort(scored, function(left, right)
+        if left.score ~= right.score then
+            return left.score > right.score
+        end
+        return left.order < right.order
+    end)
+
+    local out = {}
+    for _, entry in ipairs(scored) do
+        out[#out + 1] = entry.name
+    end
+    return out
+end
+
+--- Ports matching `query`, best match first.
+---
+--- A port qualifies when every query word hits its name or its description; if
+--- no port matches all words, the ones matching most of them are returned
+--- instead, so a two-word query over a small catalogue is not silent.
+---@param query string
+---@param limit? integer default 150
+---@return { name: string, description: string, version?: string, score: integer }[] results
+---@return integer matched total matches before the limit
+function M.search(query, limit)
+    limit = limit or 150
+    local index = M.index()
+    local needle = vim.trim((query or ""):lower())
+
+    local entries = {}
+    for name, info in pairs(index) do
+        entries[#entries + 1] = {
+            name = name,
+            description = info.description or "",
+            version = info.version,
+            score = 0,
+        }
+    end
+    table.sort(entries, function(left, right)
+        return left.name < right.name
+    end)
+
+    if needle ~= "" then
+        local strict, loose = {}, {}
+        for _, entry in ipairs(entries) do
+            local score, matched, needed = M.score(needle, entry.name, entry.description)
+            entry.score = score
+            if matched >= needed and needed > 0 then
+                strict[#strict + 1] = entry
+            elseif matched > 0 then
+                entry.matched = matched
+                loose[#loose + 1] = entry
+            end
+        end
+
+        if #strict > 0 then
+            table.sort(strict, function(left, right)
+                if left.score ~= right.score then
+                    return left.score > right.score
+                end
+                return left.name < right.name
+            end)
+            entries = strict
+        else
+            table.sort(loose, function(left, right)
+                if left.matched ~= right.matched then
+                    return left.matched > right.matched
+                end
+                if left.score ~= right.score then
+                    return left.score > right.score
+                end
+                return left.name < right.name
+            end)
+            entries = loose
+        end
+    end
+
+    local out = {}
+    for position = 1, math.min(#entries, limit) do
+        out[#out + 1] = entries[position]
+    end
+    return out, #entries
 end
 
 return M
