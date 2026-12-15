@@ -657,7 +657,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchExternalTools` | Manage external tools |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles |
-| `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
+| `:OrchLaunchVcpkg` | Open the dependency workspace when `vcpkg = true` |
 | `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a selected profile |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
@@ -781,61 +781,42 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Target resolution for native/remote: prefer File API artifact (absolute/relative resolved), fallback to filesystem search in build dir for common names.
 - Legacy flat `cmake` object auto-migrated to single profile named `Default`.
 
-### vcpkg manifest
-- `:OrchLaunchVcpkg` opens directly in the package workspace. One live query
-  filters **All** packages or the manifest's **Added** dependencies. Press
-  `Tab` to switch views and `Enter` to open the focused package. A preview
-  shows the description and version information beside the list on wide
-  terminals, or below it on narrow terminals.
-- **Batch changes** use `Ctrl-t` to mark packages across searches,
-  `Ctrl-a` to add them with registry defaults, and `Ctrl-d` to remove them
-  along with their overrides. With no marks, the action uses the focused row.
-  For a versioned or feature-specific add, open the package and use `f` and
-  `v`. Confirm with `a` or **Add** in the package screen.
-- The browser shows the active CMake profile and manifest path. Use `F6` or
-  **Switch CMake profile** in project actions to open the selected profile's
-  package workspace.
-- **Project actions** (`Ctrl-o`) open the raw manifest, overrides and manifest
-  fields. They also select a local vcpkg checkout, link its toolchain to the
-  active CMake profile,
-  configure the project, show CMake or catalogue output, and start a package
-  search from missing names in CMake output. An explicit checkout update uses
-  `git pull --ff-only`.
-- **Catalogue data** comes from `vcpkg search --x-json` with a local port
-  manifest fallback. The project-specific cache lasts five minutes. Press
-  `Ctrl-r` to reload both the catalogue and installed state. Use the manual
-  entry action for a port absent from the catalogue.
-- **Search** matches words across the package name and every line of its
-  description. It supports prefixes, name subsequences, and one typo per word
-  of at least four characters. When no package matches every term, results
-  with the most matching terms appear first.
-- **Versions** come from the local checkout's `versions` database, with manual
-  entry available. Use `version>=` for a minimum or an override for an exact
-  version. Both preserve port revisions such as `1.2.11#9`. Switching modes
-  replaces the previous setting. The first versioned edit uses the local
-  checkout's Git commit as the builtin baseline when the manifest needs one.
-  `Manifest fields…` also supports setting the baseline manually.
-- **Installed state**: the dependency list and screens read the vcpkg `status`
-  file of the project's install tree (`vcpkg_installed/vcpkg/status` or
-  per-triplet trees). The classic install tree is available for importing
-  packages into a new manifest.
-- Manifest lookup follows the active profile's source when explicitly set.
-  Profiles that inherit the source also check the workspace root and cwd. With no `vcpkg.json`, the menu offers to create
-  one (name + `0.1.0` + `$schema`) or import selected classic-mode packages
-  as dependencies using registry defaults.
-- Model in `orchlaunch.vcpkg`: JSON-with-comments parsing (vcpkg allows `//`
-  and `/* */`; a rewrite drops them and the menu warns once), normalized
-  dependency entries (a bare string stays a string until features/constraints
-  are added, then it becomes the object form), `set_field` for manifest fields,
-  overrides/constraints/versions/port-details readers, and atomic writes through
-  `config.save` with `$schema` ensured. Empty `dependencies`/`overrides` are
-  dropped, because vcpkg expects lists there.
-- The screens are pure item builders (`ui.vcpkg_menu.screens`: `main`,
-  `dependencies`, `dependency`, `port`, `features`, `versions`, `overrides`,
-  `fields`, `help`), so they are testable without rendering; nui.nvim stays
-  optional — without it the same menus go through the keyboard picker,
-  prompts through `vim.ui.input`, and the searchable lists (catalogue, versions,
-  find dependency) are `ui/finder.lua` in both cases.
+### Dependency workspace
+
+The `vcpkg` setup option defaults to `false`. Set `vcpkg = true` to register
+`:OrchLaunchVcpkg` and its OrchLaunch menu entry. The backend loads when the
+workspace opens.
+
+- **Dependencies** shows the direct manifest entries. **Catalogue** searches
+  `vcpkg search --x-json` with a local port fallback. Both views show the
+  requested version, the selected install tree's version, and the catalogue
+  version. The package panel provides descriptions, licenses and options where
+  the registry supplies them.
+- **Profiles** selects target and host triplets and an install tree for the
+  workspace session. **Settings** displays manifest and registry paths, allows
+  editing their JSON in Neovim, chooses the local checkout and stages a change
+  to the built-in baseline. A Git checkout can be fast-forwarded from Settings.
+- **Changes** stay in memory until you review the diff with `p` and apply it
+  with `w`. An external edit to the manifest blocks writing a stale draft.
+  Installing with `i` runs `vcpkg install` for the saved manifest and chosen
+  triplets. The progress bar and **Activity log** show process output and
+  failures. Use `X` to cancel a running process.
+- **Versions** use `version>=` for minimum constraints and `overrides` for
+  exact pins. Port revisions are stored with their normal vcpkg semantics.
+  Automatic updates use a comparable candidate from the built-in history and
+  preserve the choice between a minimum and an exact pin. For an overlay or
+  custom registry, the workspace offers manual version entry and leaves version
+  resolution to vcpkg.
+- **Dependency graph** uses `vcpkg depend-info --format=json` for the saved
+  manifest in the selected install context. Expand or collapse direct and
+  transitive nodes with Enter. The graph refreshes on request.
+- **Keys** include `1`–`4` for sections, `Tab` for panels, `/` for live
+  search, Space to mark packages, `a`/`d` to stage add/remove, `f` for features,
+  `v` for versions, `u`/`U` to update, `r` to reload and `?` for help.
+
+The workspace renderer and state model are backend-independent. The vcpkg
+adapter translates package rows, options, graph nodes, edit operations and
+process output. [Layout and adapter notes](docs/dependency-workspace.md)
 
 ### UI
 - Configuration editing is plain JSON buffers (see *UI* at the top): highlight,
@@ -856,7 +837,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchExternalTools` — manage external tools
 - `:OrchLaunchExternalTool <name>` — run external tool
 - `:OrchLaunchCMake` — manage CMake profiles
-- `:OrchLaunchVcpkg` — manage the vcpkg manifest (`vcpkg.json`)
+- `:OrchLaunchVcpkg` — open the dependency workspace when vcpkg is enabled
 - `:OrchLaunchCMakeProject` — set the CMakeLists.txt for a profile
 - `:OrchLaunchImportCMakePresets` — import CMake presets as disabled profiles
 - `:OrchLaunchLoadCMake` — configure and load CMake targets

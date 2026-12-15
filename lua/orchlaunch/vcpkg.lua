@@ -165,16 +165,19 @@ end
 ---@param manifest OrchVcpkgManifest
 ---@return boolean ok
 ---@return string? error
-function M.save(manifest)
+function M.document_data(manifest)
     local data = vim.deepcopy(manifest.data or {})
     data["$schema"] = data["$schema"] or M.SCHEMA
-
     for _, key in ipairs(DROP_WHEN_EMPTY) do
         if type(data[key]) == "table" and next(data[key]) == nil then
             data[key] = nil
         end
     end
+    return data
+end
 
+function M.save(manifest)
+    local data = M.document_data(manifest)
     local ok, err = config.save(manifest.path, data)
     if not ok then
         return false, err
@@ -837,7 +840,7 @@ end
 local search_cache, search_logs = {}, {}
 local SEARCH_CACHE_SECONDS = 300
 
-local function search_executable()
+function M.executable()
     local root = M.root() or vim.env.VCPKG_ROOT
     if root and root ~= "" then
         local name = vim.fn.has("win32") == 1 and "vcpkg.exe" or "vcpkg"
@@ -870,16 +873,19 @@ end
 
 --- Loads the full CLI catalogue without blocking Neovim. Concurrent browsers
 --- for the same project share a request and its name-keyed in-memory index.
-function M.load_search_index(directory, callback, refresh)
-    local executable = search_executable()
+function M.load_search_index(directory, callback, refresh, environment)
+    local executable = M.executable()
     if not executable then
         callback(M.index())
         return
     end
     directory = vim.fn.fnamemodify(directory, ":p")
     local root = M.root()
+    local env = vim.tbl_extend("force", {}, environment or {}, root and { VCPKG_ROOT = root } or {})
     local key = table.concat({
-        directory, executable, root or vim.env.VCPKG_ROOT or "", vim.env.VCPKG_OVERLAY_PORTS or "",
+        directory, executable, env.VCPKG_ROOT or vim.env.VCPKG_ROOT or "",
+        env.VCPKG_OVERLAY_PORTS or vim.env.VCPKG_OVERLAY_PORTS or "",
+        env.VCPKG_OVERLAY_TRIPLETS or vim.env.VCPKG_OVERLAY_TRIPLETS or "",
     }, "\n")
     local cached = search_cache[key]
     if cached and cached.callbacks then
@@ -910,7 +916,7 @@ function M.load_search_index(directory, callback, refresh)
 
     local ok = pcall(vim.system, { executable, "search", "--x-json" }, {
         cwd = directory,
-        env = root and { VCPKG_ROOT = root } or nil,
+        env = env,
         text = true,
         timeout = 15000,
     }, vim.schedule_wrap(finish))
@@ -965,21 +971,22 @@ end
 --- descriptions) and `default-features` marks the ones the port enables by
 --- itself — that is the difference the feature picker has to show.
 ---@param name string
+---@param directory? string Explicit overlay port directory.
 ---@return { name: string, description: string, version?: string, homepage?: string, default_features: string[], features: { name: string, description: string }[] }?
-function M.port(name)
+function M.port(name, directory)
     if type(name) ~= "string" or name == "" then
         return nil
     end
-    if catalogue.ports[name] ~= nil then
-        return catalogue.ports[name] or nil
+    local key = directory or name
+    if catalogue.ports[key] ~= nil then
+        return catalogue.ports[key] or nil
     end
-
-    local root = M.root()
-    if not root then
-        return nil
+    if not directory then
+        local root = M.root()
+        if not root then return nil end
+        directory = vim.fs.joinpath(root, "ports", name)
     end
-
-    local manifest = M.load(vim.fs.joinpath(root, "ports", name, M.FILE))
+    local manifest = M.load(vim.fs.joinpath(directory, M.FILE))
     local port
     if manifest and manifest.exists and type(manifest.data) == "table" then
         local data = manifest.data
@@ -1011,12 +1018,14 @@ function M.port(name)
             description = manifest_description(data),
             version = M.version_label(manifest_version(data), tonumber(data["port-version"])),
             homepage = type(data.homepage) == "string" and data.homepage or nil,
+            license = type(data.license) == "string" and data.license or nil,
+            supports = type(data.supports) == "string" and data.supports or nil,
             default_features = default_features,
             features = features,
         }
     end
 
-    catalogue.ports[name] = port or false
+    catalogue.ports[key] = port or false
     return port
 end
 

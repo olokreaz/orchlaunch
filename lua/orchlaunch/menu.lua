@@ -88,7 +88,7 @@ local function actions()
         end
     end
 
-    return {
+    local items = {
         {
             label = "Run active configuration",
             run = function()
@@ -186,10 +186,13 @@ local function actions()
         { label = "External tools", run = cmd("OrchLaunchExternalTools") },
         { label = "CMake profiles", run = cmd("OrchLaunchCMake") },
         { label = "Set CMakeLists.txt for a profile…", run = cmd("OrchLaunchCMakeProject") },
-        { label = "vcpkg manifest", run = cmd("OrchLaunchVcpkg") },
         { label = "Reload .orch files", run = cmd("OrchLaunchReload") },
         { label = "Preflight check", run = cmd("OrchLaunchCheck") },
     }
+    if require("orchlaunch.options").get().vcpkg then
+        table.insert(items, #items - 1, { label = "Dependencies (vcpkg)", run = cmd("OrchLaunchVcpkg") })
+    end
+    return items
 end
 
 --- Opens the single OrchLaunch menu. The current selection is shown in the

@@ -315,29 +315,33 @@ CMake configure, working directory, targets, preset discovery and vcpkg follow
 the active profile. A profile with no `source_dir` inherits `cmake.source_dir`
 or the workspace root.
 
-### vcpkg manifest — `vcpkg.json`
+### Dependency management
 
-`:OrchLaunchVcpkg` opens a package workspace with live fuzzy search and a
-preview. Press `Tab` to switch between **All** packages and **Added** manifest
-dependencies. Mark packages with `Ctrl-t` and add or remove them together with
-`Ctrl-a` or `Ctrl-d`. Press Enter for package details, including `f` for features
-and `v` for a minimum version or exact pin.
+Enable the vcpkg integration before opening `:OrchLaunchVcpkg`.
 
-The browser shows the active CMake profile and manifest path. Use `F6` to
-switch profiles or `Ctrl-o` to open project actions for the manifest, checkout and CMake profile,
-configuration and output. `Ctrl-r` reloads the vcpkg catalogue. If the project
-has no `vcpkg.json`, the menu can create one or import selected packages
-from the classic vcpkg install tree.
+```lua
+require("orchlaunch").setup({
+    vcpkg = true,
+})
+```
 
-The manifest lives next to the CMake project (`cmake.source_dir`), in the
-`.orch` root, or in the current directory.
+The workspace starts on **Dependencies**. Use **Catalogue** to discover ports,
+**Profiles** to choose vcpkg triplets and the install tree, and **Settings** to
+inspect the manifest, registry and checkout. Press `1`–`4` to change sections,
+`Tab` to focus the next panel and `/` to search by name or description.
 
-Edits are written immediately and atomically, so the next configure sees them.
-A bare port stays a plain string entry until you give it features or a
-`version>=` constraint, and everything the menu does not model is preserved.
-vcpkg allows comments in the manifest; the parsed document is written back
-without them (the menu says so when it finds one). nui.nvim is optional — the
-same screens render through the keyboard picker when it is not installed.
+- `a` and `d` stage additions and removals. Use Space to mark a batch.
+- `f` opens package features and options. `v` sets a minimum version or exact pin.
+- `u` stages a comparable update for the selected dependency. `U` stages all
+  comparable updates from the current catalogue.
+- `g` resolves the saved dependency graph. Expand a node with Enter.
+- `p` reviews staged changes. `w` applies the reviewed manifest. `i` runs
+  vcpkg against that manifest and streams the output. `L` opens the activity log.
+
+The manifest follows the active CMake profile's source directory. Use
+`VCPKG_ROOT`, a `vcpkg` on PATH, or **Settings** to choose a checkout. The
+workspace uses NUI when available and native Neovim floats otherwise.
+[Layout sketch](docs/dependency-workspace.md)
 
 ### Run configurations — `run_configurations.json`
 
@@ -485,7 +489,7 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
-| `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
+| `:OrchLaunchVcpkg` | Open the dependency workspace when `vcpkg = true` |
 | `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a profile |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |

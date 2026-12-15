@@ -23,6 +23,7 @@ local M = {}
 ---   (even headless); `false` captures output with `vim.system` instead.
 
 ---@class OrchOptions
+---@field vcpkg boolean Enable the vcpkg dependency manager.
 ---@field root? string
 ---@field silent? boolean
 ---@field jsonls boolean
@@ -37,6 +38,7 @@ local M = {}
 local function defaults()
     return {
         jsonls = true,
+        vcpkg = false,
         write_schema_ref = false,
         runner = { cmake_terminal = "auto" },
         ui = {
@@ -103,6 +105,7 @@ function M.setup(opts)
     ui.edit.close_on_write = ui.edit.close_on_write ~= false
     ui.virtual_text = ui.virtual_text ~= false
     merged.ui = ui
+    merged.vcpkg = merged.vcpkg == true
     merged.jsonls = merged.jsonls ~= false
     merged.write_schema_ref = merged.write_schema_ref == true
 

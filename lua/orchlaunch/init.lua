@@ -130,6 +130,7 @@ local function install_autocmds()
 end
 
 ---@class OrchSetupOptions
+---@field vcpkg? boolean Enable the vcpkg dependency manager.
 ---@field root? string Workspace root to search for `.orch`.
 ---@field silent? boolean Do not warn when no project is found.
 ---@field jsonls? boolean Enable automatic JSON Schema registration with jsonls (default: true).

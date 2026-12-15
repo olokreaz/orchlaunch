@@ -122,7 +122,22 @@ local function resolve_name(arg)
     return first and first.name
 end
 
+local function register_dependencies()
+    if require("orchlaunch.options").get().vcpkg then
+        vim.api.nvim_create_user_command("OrchLaunchVcpkg", function()
+            require("orchlaunch.dependencies").open("vcpkg")
+        end, { desc = "Open the vcpkg dependency workspace" })
+    elseif vim.fn.exists(":OrchLaunchVcpkg") == 2 then
+        vim.api.nvim_del_user_command("OrchLaunchVcpkg")
+        local dependencies = package.loaded["orchlaunch.dependencies"]
+        if dependencies then
+            dependencies.close("vcpkg")
+        end
+    end
+end
+
 function M.register()
+    register_dependencies()
     if registered then
         return
     end
@@ -453,12 +468,6 @@ function M.register()
             end,
         })
     end, { desc = "Manage CMake profiles" })
-
-    vim.api.nvim_create_user_command("OrchLaunchVcpkg", function()
-        -- Works without an .orch project: the manifest is found next to the
-        -- CMake project, in the .orch root, or in the cwd.
-        require("orchlaunch.ui.vcpkg_menu").open()
-    end, { desc = "Manage the vcpkg manifest" })
 
     vim.api.nvim_create_user_command("OrchLaunchCMakeProject", function()
         if not ensure_loaded() then return end
