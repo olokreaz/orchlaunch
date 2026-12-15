@@ -37,7 +37,12 @@ local VERSION_FIELDS = { "version", "version-semver", "version-date", "version-s
 function M.dir()
     local candidates = {}
     if state.is_loaded() then
-        candidates[#candidates + 1] = state.cmake_source_dir()
+        local source = state.cmake_source_dir()
+        local profile = state.cmake_settings()
+        if profile.source_dir and profile.source_dir ~= "" then
+            return source
+        end
+        candidates[#candidates + 1] = source
         candidates[#candidates + 1] = state.root()
     end
     candidates[#candidates + 1] = vim.fn.getcwd()

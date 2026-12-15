@@ -67,10 +67,10 @@ name; never duplicates compiler paths.
 {
   "cmake": {
     "active": "Debug",
-    "source_dir": "${workspace}/boo",
     "profiles": [
       {
         "name": "Debug",
+        "source_dir": "${workspace}/engine/CMakeLists.txt",
         "toolchain": "Clang",
         "configure_preset": "debug",
         "build_preset": "debug-build",
@@ -79,6 +79,7 @@ name; never duplicates compiler paths.
       },
       {
         "name": "Release",
+        "source_dir": "${workspace}/tools",
         "toolchain": "Gcc",
         "generator": "Ninja",
         "build_type": "Release",
@@ -100,19 +101,19 @@ profiles), `toolchain`, `configure_preset` / `build_preset` / `test_preset`,
 options live in `language_engine.json` instead (see
 [clangd integration](#clangd-integration)).
 
-### The CMake project — `cmake.source_dir`
+### CMake source per profile
 
-`source_dir` is project-wide (not per profile) and names the **CMake project**:
-the directory holding `CMakeLists.txt` and `CMakePresets.json`. It resolves like
-any path (e.g. `${workspace}/boo`), so the `.orch` project can live in a parent
-directory while the CMake project lives in a subdirectory. It defaults to the
-`.orch` project root.
+Set `source_dir` on a profile to a source directory or its `CMakeLists.txt`.
+`:OrchLaunchNew cmake_profile` prompts for the source when creating a profile.
+`:OrchLaunchCMakeProject` changes the source for a selected profile.
+Leave the field empty to inherit the top-level `cmake.source_dir` or the workspace
+root. Relative values in JSON resolve from `.orch`, so use
+`${workspace}/engine` for directories under the workspace.
 
-It drives the configure `-S`, the working directory, the base for a relative
-`build_dir`, and where presets are discovered. `:OrchLaunchLoadCMake` loads the
-targets of *that* CMake project and caches them against it, so changing
-`source_dir` (or the file/interactively via `:OrchLaunchCMakeProject` or **Project
-(p)** in the profile manager) drops any previously loaded targets.
+Configure `-S`, the working directory, the default build tree, preset discovery
+and target loading follow the active profile. Give different projects different
+build directories. Preset imports retain their source directory so two projects
+can both use a preset named `dev`.
 
 When a `*_preset` is set the corresponding manual fields are ignored: configure
 uses `cmake --preset`, build uses `cmake --build --preset`, test uses
@@ -122,7 +123,7 @@ selected.
 ## CMake presets — `CMakePresets.json`
 
 `CMakePresets.json` and `CMakeUserPresets.json` are read from the CMake project
-directory (`cmake.source_dir`, default the project root).
+directory of the active profile.
 `include` directives are followed recursively and presets are resolved through
 `inherits` (dict fields such as `cacheVariables` and `environment` are merged;
 arrays are replaced; `hidden` presets are resolvable but never offered in the
@@ -136,7 +137,7 @@ presets without one fall back to `name`. The `configure_preset` / `build_preset`
 fields always store the real preset names, so the profile name may differ from
 the preset it points at. A name taken by another profile is disambiguated
 (`<name> (<kind>)`, then `<name> (<kind> 2)`, …). Importing again adds nothing —
-existing profiles are matched by their preset keys, not by name, so editing a
+existing profiles are matched by their source directory and preset keys, so editing a
 `displayName` never renames or duplicates them.
 
 The profile manager (`:OrchLaunchCMake`) lists the profiles with `vim.ui.select`
@@ -657,7 +658,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles |
 | `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
-| `:OrchLaunchCMakeProject` | Set the CMake project directory (`cmake.source_dir`) |
+| `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a selected profile |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
 | `:OrchLaunchOutput` | Toggle the CMake output window |
@@ -767,7 +768,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 
 ### CMake integration
 - Multiple CMake profiles (CLion-style) stored in `cmake_settings.json` under `cmake` (`active` + `profiles` array).
-- Project-wide CMake project directory: `cmake.source_dir` (defaults to `.orch` root) — directory containing `CMakeLists.txt` and `CMakePresets.json`. Drives -S, cwd, preset discovery, build dir base, and target cache scoping.
+- CMake source is resolved from the active profile's `source_dir`, with the existing project setting and workspace root as fallbacks.
 - Preset-derived profiles: one per visible configure preset and one per visible build preset (disabled by default), created via explicit import (`:OrchLaunchImportCMakePresets` or `i` in manager). Each profile is named after the preset `displayName` (macros expanded), falling back to `name`; the `configure_preset`/`build_preset` fields keep the real preset names (a build preset profile also stores the resolved `configure_preset`), and a colliding name is disambiguated with `(<kind>)`.
 - Active profile determines effective settings; Set Active enables it automatically.
 - Presets discovery: reads `CMakePresets.json` and `CMakeUserPresets.json` from CMake project directory, follows `include`, resolves `inherits`, merges dict fields (cacheVars/env), replaces arrays, hides `hidden` presets from UI.
@@ -815,8 +816,8 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   file of the project's install tree (`vcpkg_installed/vcpkg/status` or
   per-triplet trees). The classic install tree is available for importing
   packages into a new manifest.
-- Manifest lookup: the CMake project directory (`cmake.source_dir`), else the
-  `.orch` root, else the cwd. With no `vcpkg.json`, the menu offers to create
+- Manifest lookup follows the active profile's source when explicitly set.
+  Profiles that inherit the source also check the workspace root and cwd. With no `vcpkg.json`, the menu offers to create
   one (name + `0.1.0` + `$schema`) or import selected classic-mode packages
   as dependencies using registry defaults.
 - Model in `orchlaunch.vcpkg`: JSON-with-comments parsing (vcpkg allows `//`
@@ -839,7 +840,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Pickers use the keyboard-driven floating list (`ui.picker = "visual"`,
   default) or `vim.ui.select` / `vim.ui.input` (`ui.picker = "select"`;
   telescope, snacks, fzf-lua, dressing).
-- `:OrchLaunchCMakeProject` edits the project-wide CMake project directory.
+- `:OrchLaunchCMakeProject` selects a CMake source for a profile.
 
 ### Commands
 - `:OrchLaunch` / `:OrchLaunchBrowser` — open browser
@@ -853,7 +854,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - `:OrchLaunchExternalTool <name>` — run external tool
 - `:OrchLaunchCMake` — manage CMake profiles
 - `:OrchLaunchVcpkg` — manage the vcpkg manifest (`vcpkg.json`)
-- `:OrchLaunchCMakeProject` — set CMake project directory (cmake.source_dir)
+- `:OrchLaunchCMakeProject` — set the CMakeLists.txt for a profile
 - `:OrchLaunchImportCMakePresets` — import CMake presets as disabled profiles
 - `:OrchLaunchLoadCMake` — configure and load CMake targets
 - `:OrchLaunchOutput` — toggle the CMake output window

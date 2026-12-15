@@ -202,6 +202,7 @@ function M.select_cmake_profile(opts)
             configure_preset = p.configure_preset,
             build_preset = p.build_preset,
             toolchain = p.toolchain,
+            source = vim.fn.fnamemodify(state.cmake_source_dir(p), ":~:."),
             marker = active,
             profile = p,
         }
@@ -210,7 +211,7 @@ function M.select_cmake_profile(opts)
     picker.select(items, {
         prompt = opts.prompt or "Select CMake profile:",
         format_item = function(item)
-            local parts = { item.marker .. item.name, "[" .. (item.kind or "profile") .. "]" }
+            local parts = { item.marker .. item.name, "[" .. (item.kind or "profile") .. "]", item.source }
             if item.configure_preset then parts[#parts + 1] = "configure=" .. item.configure_preset end
             if item.build_preset then parts[#parts + 1] = "build=" .. item.build_preset end
             if item.toolchain then parts[#parts + 1] = "tc=" .. item.toolchain end

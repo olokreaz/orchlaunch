@@ -82,7 +82,7 @@ end
 local cmake_profile_schema = schemas.cmake_settings.definitions.cmake_profile
 for _, key in ipairs({
     "name", "kind", "configure_preset", "build_preset", "test_preset", "package_preset", "workflow_preset",
-    "ctest", "toolchain", "generator", "build_type", "build_dir", "install_dir", "configure_args", "build_args",
+    "ctest", "toolchain", "generator", "build_type", "source_dir", "build_dir", "install_dir", "configure_args", "build_args",
     "install_args", "definitions", "environment",
 }) do
     h.check(("CMake profile field %q is explicitly described"):format(key), cmake_profile_schema.properties[key] ~= nil)
@@ -167,7 +167,7 @@ local created = {
     { "remote-debug", { "R1", "localhost:1234" } },
     { "external_tool", { "T1", "clang-format" } },
     { "toolchain", { "TC1" } },
-    { "cmake_profile", { "P1" } },
+    { "cmake_profile", { "P1", "" } },
 }
 vim.ui.select = function(items, _, cb)
     cb(items[1], 1)

@@ -461,6 +461,38 @@ function M.show_virtual_text(bufnr)
 end
 
 --- Creates a new configuration entry.
+--- Prompt for a profile source path. An empty value inherits the workspace
+--- default, and a CMakeLists.txt path resolves to its containing directory.
+function M.pick_cmake_source(profile, callback)
+    local current = vim.api.nvim_buf_get_name(0)
+    local default = profile.source_dir or (vim.fs.basename(current) == "CMakeLists.txt" and current or "")
+    vim.ui.input({
+        prompt = "CMakeLists.txt or source directory (empty: inherit): ",
+        default = default,
+        completion = "file",
+    }, function(value)
+        if value == nil then
+            return
+        end
+        value = vim.trim(value)
+        if value ~= "" then
+            local draft = vim.tbl_extend("force", profile, { source_dir = value })
+            local dir = state.cmake_source_dir(draft)
+            if vim.fn.filereadable(vim.fs.joinpath(dir, "CMakeLists.txt")) ~= 1
+                and not config.is_absolute(value) and not value:find("${", 1, true) then
+                draft.source_dir = vim.fn.fnamemodify(value, ":p")
+                dir = state.cmake_source_dir(draft)
+            end
+            if vim.fn.filereadable(vim.fs.joinpath(dir, "CMakeLists.txt")) ~= 1 then
+                vim.notify(("[orchlaunch] no CMakeLists.txt in %s"):format(dir), WARN)
+                return
+            end
+            value = draft.source_dir
+        end
+        callback(value)
+    end)
+end
+
 ---@param config_type? "native" | "remote-debug" | "compound" | "external_tool" | "toolchain" | "cmake_profile"
 function M.new(config_type)
     if not state.is_loaded() then
@@ -589,7 +621,13 @@ function M.new(config_type)
             end)
         elseif ctype == "cmake_profile" then
             ask_name("Profile name: ", function(name)
-                add_and_open(state.add_cmake_profile, config.cmake_settings({ name = name }), "cmake_settings")
+                M.pick_cmake_source({}, function(source)
+                    add_and_open(
+                        state.add_cmake_profile,
+                        config.cmake_settings({ name = name, source_dir = source ~= "" and source or nil }),
+                        "cmake_settings"
+                    )
+                end)
             end)
         else
             vim.notify(("[orchlaunch] unknown type: %s (expected one of: %s)"):format(

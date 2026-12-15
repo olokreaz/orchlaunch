@@ -143,18 +143,13 @@
 ---@field kind? "configure"|"build" Set on profiles generated from CMake presets;
 --- when present only `environment`/`name` are editable.
 
---- Contents of `cmake_settings.json`: the list of profiles plus the active one.
----
---- `source_dir` names the CMake project (the directory holding `CMakeLists.txt`
---- and `CMakePresets.json`) independently of the `.orch` project location; it is
---- project-wide, not per profile. Everything CMake-related (preset discovery,
---- configure/build/install/test and target loading) operates on it.
+--- CMake profiles, active selection, and a default source for older profiles.
 ---@class OrchCMakeConfig
 ---@field active? string Name of the active profile.
----@field source_dir? OrchPath Directory of the CMake project (default: project root).
+---@field source_dir? OrchPath Default source directory for profiles without one.
 ---@field profiles OrchCMakeProfile[]
 
---- Project-wide CMake settings. References a toolchain by name instead of
+--- Per-profile CMake settings. References a toolchain by name instead of
 --- duplicating compiler paths.
 ---
 --- `configure_preset`/`build_preset`/`test_preset`/`package_preset` reference
@@ -164,6 +159,7 @@
 --- preset does not already define a compiler or toolchain file.
 ---@class OrchCMakeSettings
 ---@field name? string Profile name (present on stored profiles). Profiles imported from CMake presets are named after the preset `displayName`, falling back to its `name`; `configure_preset`/`build_preset` always keep the real preset names.
+---@field source_dir? OrchPath CMake source directory or path to CMakeLists.txt.
 ---@field toolchain? string Toolchain name used for configure/build.
 ---@field configure_preset? string CMake configure preset name.
 ---@field build_preset? string CMake build preset name.

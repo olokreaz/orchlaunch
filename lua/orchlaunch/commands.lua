@@ -462,8 +462,32 @@ function M.register()
 
     vim.api.nvim_create_user_command("OrchLaunchCMakeProject", function()
         if not ensure_loaded() then return end
-        require("orchlaunch").edit("cmake_settings")
-    end, { desc = "Set the CMake project directory" })
+        local state = require("orchlaunch.state")
+        if #state.cmake_profiles() == 0 then
+            vim.cmd.OrchLaunchNew("cmake_profile")
+            return
+        end
+        require("orchlaunch.select").select_cmake_profile({
+            prompt = "Set source for which CMake profile?",
+            on_select = function(profile)
+                require("orchlaunch.edit").pick_cmake_source(profile, function(source)
+                    local previous = state.cmake_profile(profile.name)
+                    if not previous then
+                        notify("the selected CMake profile is no longer available", WARN)
+                        return
+                    end
+                    state.set_cmake_profile_source(profile.name, source)
+                    if not state.save() then
+                        state.update_cmake_profile(profile.name, previous)
+                        return
+                    end
+                    notify(("CMake source for %s: %s"):format(
+                        profile.name, state.cmake_source_dir(state.cmake_profile(profile.name))
+                    ))
+                end)
+            end,
+        })
+    end, { desc = "Set the CMakeLists.txt for a profile" })
 
     vim.api.nvim_create_user_command("OrchLaunchImportCMakePresets", function()
         if not ensure_loaded() then return end
@@ -639,8 +663,9 @@ function M.register()
             on_select = function(p)
                 local state = require("orchlaunch.state")
                 local key = kind == "build" and "build_preset" or "configure_preset"
+                local source = state.cmake_source_dir()
                 for _, profile in ipairs(state.cmake_profiles()) do
-                    if profile[key] == p.name then
+                    if profile[key] == p.name and state.cmake_source_dir(profile) == source then
                         state.set_active_cmake_profile(profile.name)
                         state.save()
                         notify(("active CMake profile: %s (%s preset %s)"):format(profile.name, kind, p.name))

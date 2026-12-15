@@ -255,7 +255,7 @@ if vim.fn.executable("vscode-json-language-server") == 1 then
         { "remote-debug", { "R1", "localhost:1234" } },
         { "external_tool", { "T1", "clang-format" } },
         { "toolchain", { "TC1" } },
-        { "cmake_profile", { "P1" } },
+        { "cmake_profile", { "P1", "" } },
     }) do
         h.inputs = vim.deepcopy(case[2])
         vim.cmd("silent! %bwipeout!")

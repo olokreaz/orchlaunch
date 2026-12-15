@@ -144,12 +144,15 @@ local function load_cmake_settings(path)
             if type(profile.name) ~= "string" or profile.name == "" then
                 return nil, ("%s: profiles[%d] requires a non-empty `name`"):format(path, index)
             end
+            if profile.source_dir ~= nil and type(profile.source_dir) ~= "string" then
+                return nil, ("%s: profiles[%d].source_dir must be a string"):format(path, index)
+            end
         end
         return { active = doc.active, source_dir = doc.source_dir, profiles = doc.profiles }
     end
 
     -- Legacy single `[cmake]` table: wrap it into a single profile. A legacy
-    -- `source_dir` becomes the project-wide CMake project directory.
+    -- `source_dir` remains available as the default for other profiles.
     local legacy = false
     for key in pairs(doc) do
         if key ~= "active" and key ~= "profiles" and key ~= "source_dir" then
@@ -160,6 +163,7 @@ local function load_cmake_settings(path)
 
     if legacy then
         local settings = config.cmake_settings(doc)
+        settings.source_dir = nil
         settings.name = doc.name or "Default"
         return { active = settings.name, source_dir = doc.source_dir, profiles = { settings } }
     end
@@ -537,18 +541,50 @@ function M.breakpoints()
     return M.get().breakpoints or {}
 end
 
---- The directory that CMake operates on: the project-wide `source_dir`
---- (resolved), else the project root. Presets are discovered here too, so a
---- project rooted at the `.orch` directory can still target a subdirectory.
----@return string
-function M.cmake_source_dir()
-    return M.resolve_path(M.get().cmake.source_dir) or M.root()
+--- Resolve a CMakeLists.txt path or source directory within the profile.
+--- In the source expression itself, `${sourceDir}` means the inherited source.
+local function resolve_cmake_source(value, inherited, profile)
+    if value == nil or value == "" then
+        return inherited
+    end
+    if value:sub(1, 2) == "~/" then
+        value = vim.fs.joinpath(vim.uv.os_homedir() or "~", value:sub(3))
+    end
+    local fallback_toolchain = M.toolchains().toolchains[1] or {}
+    local context = {
+        workspace = M.root(),
+        orch_dir = M.orch_dir(),
+        source_dir = inherited,
+        build_type = profile.build_type or "",
+        toolchain = profile.toolchain or fallback_toolchain.name or "",
+    }
+    context.build_dir = function()
+        local result = config.resolve_path(profile.build_dir, vim.tbl_extend("force", context, { build_dir = "" }))
+        return result and result ~= "" and result or vim.fs.joinpath(inherited, "build")
+    end
+    local expanded = config.resolve_path(value, context)
+    if vim.fs.basename(expanded) == "CMakeLists.txt" then
+        return vim.fs.dirname(expanded)
+    end
+    return expanded
 end
 
---- The raw (unresolved) project-wide CMake `source_dir`, or nil when unset.
+--- The raw source setting for a profile, with the project default as fallback.
+---@param profile? OrchCMakeProfile
 ---@return string?
-function M.cmake_source_dir_raw()
-    return M.get().cmake.source_dir
+function M.cmake_source_dir_raw(profile)
+    profile = profile or M.cmake_settings()
+    local value = profile.source_dir
+    return value and value ~= "" and value or M.get().cmake.source_dir
+end
+
+--- Resolve the active (or given) profile's CMake project.
+---@param profile? OrchCMakeProfile
+---@return string
+function M.cmake_source_dir(profile)
+    profile = profile or M.cmake_settings()
+    local fallback = resolve_cmake_source(M.get().cmake.source_dir, M.root(), profile)
+    return resolve_cmake_source(profile.source_dir, fallback, profile)
 end
 
 --- Sets the project-wide CMake project directory (`nil`/`""` clears it).
@@ -570,6 +606,13 @@ end
 ---@return OrchCMakeProfile?
 function M.cmake_profile(name)
     return find_by_name(M.get().cmake.profiles, name)
+end
+
+--- Update one profile without altering the project default or the active selection.
+function M.set_cmake_profile_source(name, source)
+    local profile = vim.deepcopy(assert(M.cmake_profile(name), "CMake profile not found"))
+    profile.source_dir = source ~= "" and source or nil
+    return M.update_cmake_profile(name, profile)
 end
 
 ---@param name string
@@ -632,6 +675,13 @@ end
 function M.sync_cmake_profiles()
     local presets = require("orchlaunch.presets")
     local source_dir = M.cmake_source_dir()
+    local root = M.root()
+    local relative = source_dir == root and "." or nil
+    local prefix = root:gsub("/+$", "") .. "/"
+    if source_dir:sub(1, #prefix) == prefix then
+        relative = source_dir:sub(#prefix + 1)
+    end
+    local profile_source = relative and vim.fs.joinpath("${workspace}", relative) or source_dir
     local discovered = M.refresh_presets()
     if not discovered then
         return 0
@@ -679,7 +729,8 @@ function M.sync_cmake_profiles()
     local function find_imported(kind, preset_name)
         for _, profile in ipairs(doc.profiles) do
             local key = kind == "build" and "build_preset" or "configure_preset"
-            if profile.kind == kind and profile[key] == preset_name then
+            if profile.kind == kind and profile[key] == preset_name
+                and M.cmake_source_dir(profile) == source_dir then
                 return profile
             end
         end
@@ -691,6 +742,7 @@ function M.sync_cmake_profiles()
             doc.profiles[#doc.profiles + 1] = {
                 name = free_name(profile_name(preset), "configure"),
                 kind = "configure",
+                source_dir = profile_source,
                 configure_preset = preset.name,
             }
             added = added + 1
@@ -706,6 +758,7 @@ function M.sync_cmake_profiles()
                 doc.profiles[#doc.profiles + 1] = {
                     name = free_name(profile_name(preset), "build"),
                     kind = "build",
+                    source_dir = profile_source,
                     configure_preset = resolved and resolved.configurePreset,
                     build_preset = preset.name,
                 }

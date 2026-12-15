@@ -25,6 +25,7 @@
         "toolchain": { "type": "string", "description": "Name of the toolchain to use with this profile." },
         "generator": { "type": "string", "description": "CMake generator (e.g., Ninja, Unix Makefiles)." },
         "build_type": { "type": "string", "description": "CMake build type (e.g., Debug, Release, RelWithDebInfo)." },
+        "source_dir": { "type": "string", "description": "CMake source directory or CMakeLists.txt for this profile. Supports ${workspace}, ${orch}, ${sourceDir} (inherited source), ${buildType}, ${toolchain}, ${projectName}, and ${env:NAME}." },
         "build_dir": { "type": "string", "description": "Build directory. Supports macros: ${workspace}, ${orch}, ${buildDir}, ${sourceDir}, ${buildType}, ${toolchain}, ${projectName}, ${env:NAME}." },
         "install_dir": { "type": "string", "description": "Install directory. Supports macros: ${workspace}, ${orch}, ${buildDir}, ${sourceDir}, ${buildType}, ${toolchain}, ${projectName}, ${env:NAME}." },
         "configure_args": {
@@ -91,7 +92,7 @@
         },
         "source_dir": {
           "type": "string",
-          "description": "Path to the CMake project directory (contains CMakeLists.txt). Supports macros: ${workspace}, ${orch}, ${buildDir}, ${sourceDir}, ${buildType}, ${toolchain}, ${projectName}, ${env:NAME}."
+          "description": "Default CMake source directory for profiles without their own source_dir. Defaults to the workspace."
         },
         "profiles": {
           "type": "array",

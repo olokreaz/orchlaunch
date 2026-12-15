@@ -759,6 +759,7 @@ end
 
 ---@class OrchCMakeSettingsOptions
 ---@field name? string
+---@field source_dir? string
 ---@field toolchain? string
 ---@field configure_preset? string
 ---@field build_preset? string
@@ -783,6 +784,7 @@ function M.cmake_settings(opts)
 
     return {
         name = opts.name,
+        source_dir = opts.source_dir,
         toolchain = opts.toolchain,
         configure_preset = opts.configure_preset,
         build_preset = opts.build_preset,

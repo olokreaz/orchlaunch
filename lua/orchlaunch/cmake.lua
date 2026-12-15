@@ -522,6 +522,20 @@ local function find_codemodel_ref(index)
     return find_file_api_ref(index, "codemodel-v2")
 end
 
+--- A reused or misconfigured build directory may belong to another profile.
+local function current_codemodel(codemodel)
+    if type(codemodel) ~= "table" or type(codemodel.configurations) ~= "table" then
+        return false
+    end
+    local source = (codemodel.paths or {}).source
+    if type(source) ~= "string" then
+        return true
+    end
+    local current = M.source_dir()
+    return (vim.uv.fs_realpath(source) or vim.fs.normalize(source))
+        == (vim.uv.fs_realpath(current) or vim.fs.normalize(current))
+end
+
 --- Reads targets from the last File API codemodel reply.
 ---
 --- Returns nil when no reply is available (the project was never configured
@@ -545,7 +559,7 @@ function M.read_targets()
     end
 
     local codemodel = read_json_file(vim.fs.joinpath(reply_dir, codemodel_ref.jsonFile))
-    if not codemodel or type(codemodel.configurations) ~= "table" then
+    if not current_codemodel(codemodel) then
         return nil
     end
 
@@ -653,10 +667,18 @@ end
 ---@param on_done fun(targets: OrchCMakeTarget[]?, result: OrchProcessResult?)
 ---@return vim.SystemObj? job
 function M.load_targets_async(on_done)
+    local project = state.get()
+    local profile = state.active_cmake_profile()
+    local source_dir = M.source_dir()
     local binary_dir = M.binary_dir()
     M.prepare_file_api(binary_dir)
 
     local function finish(result)
+        if not state.is_loaded() or state.get() ~= project or state.active_cmake_profile() ~= profile
+            or M.source_dir() ~= source_dir or M.binary_dir() ~= binary_dir then
+            on_done(nil, { code = -1, stdout = "", stderr = "CMake profile changed while configure was running" })
+            return
+        end
         if not process.succeeded(result) then
             local cached = M.read_targets()
             if cached and #cached > 0 then
@@ -1120,7 +1142,7 @@ function M.read_compile_commands()
     end
 
     local codemodel = read_json_file(vim.fs.joinpath(reply_dir, codemodel_ref.jsonFile))
-    if not codemodel or type(codemodel.configurations) ~= "table" then
+    if not current_codemodel(codemodel) then
         return nil
     end
 

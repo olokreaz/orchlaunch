@@ -278,10 +278,10 @@ native configurations.
 {
   "cmake": {
     "active": "Debug",
-    "source_dir": "${workspace}/engine",
     "profiles": [
       {
         "name": "Debug",
+        "source_dir": "${workspace}/engine/CMakeLists.txt",
         "toolchain": "Clang",
         "configure_preset": "debug",
         "build_preset": "debug-build",
@@ -290,6 +290,7 @@ native configurations.
       },
       {
         "name": "Release",
+        "source_dir": "${workspace}/tools",
         "toolchain": "Gcc",
         "generator": "Ninja",
         "build_dir": "${workspace}/build/release",
@@ -307,10 +308,12 @@ fields are ignored (`cmake --preset`, `cmake --build --preset`, `ctest
 The **Test preset** field is available for manual profiles and drives
 `:OrchLaunchTest`.
 
-`source_dir` names the CMake project (the directory holding `CMakeLists.txt`
-and `CMakePresets.json`), resolved like any path. The configure `-S`,
-working directory, base for a relative `build_dir` and preset discovery all
-follow it.
+Use `:OrchLaunchNew cmake_profile` to create a profile and choose its
+`CMakeLists.txt` or source directory. Use `:OrchLaunchCMakeProject` to change the
+source of an existing profile and `:OrchLaunchSelectProfile` to switch profiles.
+CMake configure, working directory, targets, preset discovery and vcpkg follow
+the active profile. A profile with no `source_dir` inherits `cmake.source_dir`
+or the workspace root.
 
 ### vcpkg manifest — `vcpkg.json`
 
@@ -482,7 +485,7 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
 | `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
-| `:OrchLaunchCMakeProject` | Set the CMake project directory |
+| `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a profile |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
 | `:OrchLaunchOutput` | Toggle the CMake output window |
