@@ -656,7 +656,7 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchExternalTools` | Manage external tools |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles |
-| `:OrchLaunchVcpkg` | Manage the vcpkg manifest (nui menu) |
+| `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
 | `:OrchLaunchCMakeProject` | Set the CMake project directory (`cmake.source_dir`) |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
@@ -781,23 +781,26 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 - Legacy flat `cmake` object auto-migrated to single profile named `Default`.
 
 ### vcpkg manifest
-- `:OrchLaunchVcpkg` opens a **nui.nvim menu** (`orchlaunch.ui.menu`, the action
-  sibling of the picker) for the project's `vcpkg.json`: `Dependencies (N)`,
-  `Add packages…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`,
-  `Configure CMake (vcpkg install)`, `Open vcpkg.json`, and `Keys & help`.
-  Use `a` to browse, `/` to find a manifest dependency, `f` for features,
-  `v` for version settings, and `d` to remove a dependency or pin.
-- **Package browser** loads `vcpkg search --x-json` asynchronously from the
-  project directory. Its name-keyed index stays in memory for five minutes.
-  Press `Ctrl-r` to reload it. The browser can fall back to local port manifests
-  and includes the project's dependencies. The preview shows the description, checkout and installed
-  versions, and the manifest's minimum or pin. Use the arrow keys or
-  `<C-n>`/`<C-p>` to move and Page Up/Page Down to scroll. Enter opens the
-  package. Press `f` for optional features and `v` to choose a version.
-  Features, default features and the selected version are staged until
-  you press `a` or choose **Add**. Saving or pressing Escape returns to the
-  same search. If the catalogue
-  is unavailable or has no matches, the browser offers manual port entry.
+- `:OrchLaunchVcpkg` opens directly in the package workspace. One live query
+  filters **All** packages or the manifest's **Added** dependencies. Press
+  `Tab` to switch views and `Enter` to open the focused package. A preview
+  shows the description and version information beside the list on wide
+  terminals, or below it on narrow terminals.
+- **Batch changes** use `Ctrl-t` to mark packages across searches,
+  `Ctrl-a` to add them with registry defaults, and `Ctrl-d` to remove them
+  along with their overrides. With no marks, the action uses the focused row.
+  For a versioned or feature-specific add, open the package and use `f` and
+  `v`. Confirm with `a` or **Add** in the package screen.
+- **Project actions** (`Ctrl-o`) open the raw manifest, overrides and manifest
+  fields. They also select a local vcpkg checkout, link its toolchain to the
+  active CMake profile,
+  configure the project, show CMake or catalogue output, and start a package
+  search from missing names in CMake output. An explicit checkout update uses
+  `git pull --ff-only`.
+- **Catalogue data** comes from `vcpkg search --x-json` with a local port
+  manifest fallback. The project-specific cache lasts five minutes. Press
+  `Ctrl-r` to reload both the catalogue and installed state. Use the manual
+  entry action for a port absent from the catalogue.
 - **Search** matches words across the package name and every line of its
   description. It supports prefixes, name subsequences, and one typo per word
   of at least four characters. When no package matches every term, results
@@ -815,7 +818,8 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   visible side by side.
 - Manifest lookup: the CMake project directory (`cmake.source_dir`), else the
   `.orch` root, else the cwd. With no `vcpkg.json`, the menu offers to create
-  one (name + `0.1.0` + `$schema`).
+  one (name + `0.1.0` + `$schema`) or import selected classic-mode packages
+  as dependencies using registry defaults.
 - Model in `orchlaunch.vcpkg`: JSON-with-comments parsing (vcpkg allows `//`
   and `/* */`; a rewrite drops them and the menu warns once), normalized
   dependency entries (a bare string stays a string until features/constraints

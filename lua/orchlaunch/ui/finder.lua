@@ -73,10 +73,13 @@ end
 ---@field preview? fun(item: any, width: integer): string[]
 ---@field query? string
 ---@field initial_index? integer
----@field footer? string
+---@field footer? string | string[]
+---@field status? fun(): string
+---@field side_preview? boolean
+---@field actions? table<string, fun(item: any, query: string, index: integer, close: fun())>
 ---@field empty? fun(): string
 ---@field on_refresh? fun()
----@field on_choice fun(item: any, query: string, index: integer)
+---@field on_choice? fun(item: any, query: string, index: integer)
 ---@field on_close? fun()
 
 ---@param opts OrchFinderOptions
@@ -91,9 +94,11 @@ function M.open(opts)
     end
 
     local width = math.max(1, math.min(MAX_WIDTH, math.max(MIN_WIDTH, vim.o.columns - 12), vim.o.columns - 2))
-    local preview_rows = opts.preview and 4 or 0
-    local max_rows = math.max(1, math.min(MAX_HEIGHT, vim.o.lines - preview_rows - 6))
-    local max_height = max_rows + preview_rows + 2
+    local side_preview = opts.preview and opts.side_preview and width >= 88
+    local preview_rows = opts.preview and not side_preview and 4 or 0
+    local footer_rows = type(opts.footer) == "table" and #opts.footer or 1
+    local max_rows = math.max(1, math.min(MAX_HEIGHT, vim.o.lines - preview_rows - footer_rows - 7))
+    local max_height = max_rows + preview_rows + footer_rows + 1
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].swapfile = false
@@ -180,27 +185,40 @@ function M.open(opts)
         local items = state.items
         local inner = vim.api.nvim_win_get_width(win)
         local first = math.max(1, math.min(state.index - math.floor(max_rows / 2), #items - max_rows + 1))
+        local list_width = side_preview and math.floor(inner * 0.57) or inner
+        local item = items[state.index]
         local rows = {}
         for index = first, math.min(first + max_rows - 1, #items) do
             local left, right = format(items[index])
-            rows[#rows + 1] = M.format_row(left, right, inner)
+            rows[#rows + 1] = M.format_row(left, right, list_width)
         end
         if #rows == 0 then
             rows[1] = "  " .. (opts.empty and opts.empty() or "(no matches)")
         end
 
+        local shown = #rows
+        if side_preview then
+            local details_width = inner - list_width - 3
+            local details = item and opts.preview(item, details_width) or {}
+            for index = 1, math.min(math.max(shown, #details), max_rows) do
+                local line = rows[index] or ""
+                local padding = string.rep(" ", math.max(0, list_width - vim.fn.strdisplaywidth(line)))
+                rows[index] = line .. padding .. " │ " .. truncate(details[index] or "", details_width)
+            end
+        end
         vim.api.nvim_buf_set_lines(buf, 1, -1, false, rows)
 
         vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1)
         if #items > 0 then
             vim.api.nvim_buf_set_extmark(buf, namespace, state.index - first + 1, 0, {
-                line_hl_group = SELECTION_GROUP,
+                end_col = side_preview and #(rows[state.index - first + 1]:match("^(.-) │ ") or "") or nil,
+                hl_group = side_preview and SELECTION_GROUP or nil,
+                line_hl_group = not side_preview and SELECTION_GROUP or nil,
             })
         end
 
         local footer = {}
-        local item = items[state.index]
-        if opts.preview and item then
+        if opts.preview and item and not side_preview then
             footer[1] = { { "" } }
             for index, line in ipairs(opts.preview(item, inner)) do
                 if index >= preview_rows then
@@ -210,15 +228,18 @@ function M.open(opts)
             end
         end
         local keys = opts.footer or "<CR> accept · <C-n>/<C-p> move · <C-u> clear · <Esc> back"
-        footer[#footer + 1] = { { truncate(keys, inner), "OrchLaunchFinderHint" } }
+        for _, line in ipairs(type(keys) == "table" and keys or { keys }) do
+            footer[#footer + 1] = { { truncate(line, inner), "OrchLaunchFinderHint" } }
+        end
 
-        local position = #items > 0 and ("%d–%d of %d"):format(first, first + #rows - 1, #items) or "0"
+        local position = #items > 0 and ("%d–%d of %d"):format(first, first + shown - 1, #items) or "0"
         if state.total and state.total > #items then
             position = position .. (" (%d matches)"):format(state.total)
         end
+        local title = opts.status and opts.status() or opts.title or "Search"
         vim.api.nvim_win_set_config(win, {
             height = 1 + #rows + #footer,
-            title = truncate((" %s · %s "):format(opts.title or "Search", position), inner),
+            title = truncate((" %s · %s "):format(title, position), inner),
             title_pos = "center",
         })
 
@@ -293,6 +314,12 @@ function M.open(opts)
             opts.on_close()
         end
     end)
+
+    for lhs, action in pairs(opts.actions or {}) do
+        map({ "i", "n" }, lhs, function()
+            action(state.items[state.index], state.query, state.index, close)
+        end)
+    end
 
     vim.api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
         buffer = buf,

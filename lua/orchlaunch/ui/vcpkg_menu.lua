@@ -1,28 +1,5 @@
--- OrchLaunch — the vcpkg manifest screen.
---
--- A nui.nvim menu (through `orchlaunch.ui.menu`, which falls back to the
--- keyboard picker when nui is absent) for the project's `vcpkg.json`:
---
---   Dependencies (N)      list ports with their constraints + what they are
---   Add packages…         search the catalogue by name and description,
---                         then add a port or manage a manifest dependency
---   Overrides (N)         pin exact versions (vcpkg `overrides`)
---   Manifest fields…      name, version*, builtin-baseline, description
---   Configure CMake       runs configure, which installs the manifest
---   Open vcpkg.json       edit the raw file
---
--- Version management is per dependency and follows vcpkg's own levels: a
--- `version>=` constraint in the manifest entry, and an exact pin through
--- `overrides`. Both are picked from the local checkout's versions database
--- (`$VCPKG_ROOT/versions/<letter>-/<port>.json`), with a typed fallback when
--- the database has no entry for the port. Feature sets come from the port
--- manifest, so the picker lists the real features (and their descriptions)
--- instead of asking for a comma separated string.
---
--- Every change is written immediately (atomically, through `config.save`), so
--- the CMake toolchain sees it on the next configure. Screens re-read the
--- manifest after each save and come back to the level they were opened from;
--- `<Esc>` walks back one level, `q` closes.
+-- OrchLaunch vcpkg workspace. The finder presents the catalogue and manifest
+-- dependencies, with action menus for package drafts and project operations.
 
 local menu = require("orchlaunch.ui.menu")
 local vcpkg = require("orchlaunch.vcpkg")
@@ -43,7 +20,7 @@ local VERSIONS = "v"
 local KEYS = "?"
 
 local open_main, open_dependencies, open_dependency, open_fields, open_help
-local open_overrides, open_port, dependency_record, browse_catalogue
+local open_overrides, open_port, dependency_record, browse_catalogue, open_project_actions
 
 ---@param manifest OrchVcpkgManifest
 ---@return string
@@ -72,7 +49,7 @@ local function save(manifest)
     return true
 end
 
---- Save a versioned edit and its initial baseline together.
+--- Save a manifest edit and any required initial baseline together.
 local function save_edit(manifest, edit, versioned)
     local draft = vim.deepcopy(manifest)
     if versioned then
@@ -650,18 +627,23 @@ end
 
 ---@param manifest OrchVcpkgManifest
 ---@param dependency? OrchVcpkgDependency
-local function remove_dependency(manifest, dependency)
+local function remove_dependency(manifest, dependency, back)
     if not dependency then
-        return
-    end
-    local unpinned = vcpkg.remove_override(manifest, dependency.name)
-    if not vcpkg.remove_dependency(manifest, dependency.name) then
         open_dependencies(manifest)
         return
     end
-    save(manifest)
-    menu.notify(("removed %s%s"):format(dependency.name, unpinned and " and its version pin" or ""), INFO)
-    open_dependencies(manifest)
+    save_edit(manifest, function(draft)
+        if not vcpkg.remove_dependency(draft, dependency.name) then
+            return false, dependency.name .. " is absent from the manifest"
+        end
+        vcpkg.remove_override(draft, dependency.name)
+        return true
+    end)
+    if back then
+        back()
+    else
+        open_dependencies(manifest)
+    end
 end
 
 local function dependency_version_items(manifest, dependency, reopen)
@@ -826,7 +808,7 @@ local function dependency_items(manifest, dependency, back)
         label = "Remove",
         hint = "delete this dependency (and its pin) from vcpkg.json",
         run = function()
-            remove_dependency(manifest, dependency)
+            remove_dependency(manifest, dependency, back)
         end,
     }
     items[#items + 1] = {
@@ -872,7 +854,7 @@ open_dependency = function(manifest, dependency, back)
         footer = "f features · v versions · d remove · o open · ? keys · <Esc> back",
         keymaps = {
             [DELETE] = function()
-                remove_dependency(manifest, dependency)
+                remove_dependency(manifest, dependency, back)
             end,
             [OPEN] = function()
                 open_raw(manifest)
@@ -1262,92 +1244,194 @@ local function find_dependency(manifest)
     })
 end
 
---- Browses available ports and opens the corresponding add or edit screen.
-browse_catalogue = function(manifest, back, query, initial_index)
-    back = back or function()
-        open_main(manifest)
+--- One workspace for the registry catalogue and the manifest's dependencies.
+browse_catalogue = function(manifest, back, query, initial_index, view)
+    view = view or { scope = "all", marked = {} }
+    local index, handle
+    local existing, added_index, all_index = {}, {}, {}
+    local added_count, catalogue_count = 0, 0
+    local installed = vcpkg.installed()
+
+    local function reopen(needle, position)
+        return function()
+            browse_catalogue(manifest, back, needle, position, view)
+        end
+    end
+
+    local function sync_dependencies()
+        existing, added_index = {}, {}
+        added_count = 0
+        all_index = index and vim.tbl_extend("force", {}, index) or {}
+        for _, dependency in ipairs(vcpkg.dependencies(manifest)) do
+            local name = dependency.name
+            existing[name] = dependency
+            added_count = added_count + 1
+            added_index[name] = all_index[name] or vcpkg.describe(name) or { description = "" }
+            all_index[name] = added_index[name]
+        end
+        catalogue_count = vim.tbl_count(all_index)
+    end
+
+    local function refresh()
+        if handle then
+            handle.refresh()
+        end
+    end
+
+    local function load(force)
+        if not index then
+            sync_dependencies()
+        end
+        vcpkg.load_search_index(vim.fs.dirname(manifest.path), function(loaded)
+            index = loaded
+            sync_dependencies()
+            refresh()
+        end, force)
     end
 
     local function manual_port(default, return_to_results)
         menu.input({
-            title = "vcpkg — add dependency",
+            title = "vcpkg — Add a port by name",
             prompt = "port name",
             default = default or "",
         }, function(name)
             name = non_empty(name)
             if not name or not name:match("^[a-z0-9][a-z0-9%-]*$") then
                 if name then
-                    menu.notify("use a vcpkg port name such as libcurl or boost-filesystem", WARN)
+                    menu.notify("use a vcpkg port name such as curl or boost-filesystem", WARN)
                 end
                 return_to_results()
                 return
             end
-            local record = dependency_record(manifest, name)
-            if record then
-                open_dependency(manifest, record, return_to_results)
+            if existing[name] then
+                open_dependency(manifest, existing[name], return_to_results)
             else
                 open_port(manifest, name, return_to_results)
             end
         end)
     end
 
-    local index
-    local handle
-    local existing = {}
-    local extras = {}
-    for _, dependency in ipairs(vcpkg.dependencies(manifest)) do
-        existing[dependency.name] = dependency
-        extras[#extras + 1] = { name = dependency.name, description = "" }
-    end
-    local function load(refresh)
-        index = nil
-        if handle then
-            handle.refresh()
+    local function batch(item, removing)
+        local marked = vim.tbl_keys(view.marked)
+        if #marked == 0 and item and not item.manual then
+            marked[1] = item.name
         end
-        vcpkg.load_search_index(vim.fs.dirname(manifest.path), function(loaded)
-            index = loaded
-            if handle then
-                handle.refresh()
+        local ports = vim.tbl_filter(function(name)
+            return (existing[name] ~= nil) == removing
+        end, marked)
+        if #ports == 0 then
+            menu.notify(removing and "Select a manifest dependency to remove" or "Select a package to add", INFO)
+            return
+        end
+
+        table.sort(ports)
+        if save_edit(manifest, function(draft)
+            for _, name in ipairs(ports) do
+                if removing then
+                    vcpkg.remove_dependency(draft, name)
+                    vcpkg.remove_override(draft, name)
+                else
+                    local entry, err = vcpkg.add_dependency(draft, name)
+                    if not entry then
+                        return false, err
+                    end
+                end
             end
-        end, refresh)
+            return true
+        end) then
+            for _, name in ipairs(ports) do
+                view.marked[name] = nil
+            end
+            sync_dependencies()
+            refresh()
+            menu.notify(("%s %d package(s) %s the manifest"):format(
+                removing and "Removed" or "Added", #ports, removing and "from" or "to"
+            ), INFO)
+        end
     end
+
     load(false)
-    local installed = vcpkg.installed()
     local finder = require("orchlaunch.ui.finder")
     handle = finder.open({
-        title = "vcpkg — Add packages",
+        title = "vcpkg packages",
+        status = function()
+            local all = index and tostring(catalogue_count) or "…"
+            local added = ("Added %d"):format(added_count)
+            all = "All " .. all
+            local scope = view.scope == "added" and ("[" .. added .. "]  " .. all)
+                or (added .. "  [" .. all .. "]")
+            local marked = vim.tbl_count(view.marked)
+            return "vcpkg · " .. scope .. (marked > 0 and (" · %d marked"):format(marked) or "")
+        end,
         empty = function()
-            return "Loading vcpkg catalogue…"
+            if view.scope == "all" and not index then
+                return "Loading vcpkg catalogue…"
+            end
+            return view.scope == "added" and "No matching manifest dependencies · Tab for all packages"
+                or "No matching packages"
         end,
         on_refresh = function()
+            vcpkg.reset_installed()
+            installed = vcpkg.installed()
             load(true)
         end,
         query = query,
         initial_index = initial_index,
-        footer = "<CR> configure · ↑/↓ move · <C-r> refresh · <Esc> back",
+        side_preview = true,
+        footer = {
+            "Enter details · Tab Added/All · ^T mark · ^A add · ^D remove",
+            "^O project actions · ^R reload catalogue · Esc close",
+        },
+        actions = {
+            ["<Tab>"] = function()
+                view.scope = view.scope == "added" and "all" or "added"
+                refresh()
+            end,
+            ["<C-t>"] = function(item)
+                if item and not item.manual then
+                    view.marked[item.name] = not view.marked[item.name] or nil
+                    refresh()
+                end
+            end,
+            ["<C-a>"] = function(item)
+                batch(item, false)
+            end,
+            ["<C-d>"] = function(item)
+                batch(item, true)
+            end,
+            ["<C-o>"] = function(_, needle, position, close)
+                close()
+                local return_to_results = reopen(needle, position)
+                open_project_actions(manifest, return_to_results, function()
+                    manual_port(nil, return_to_results)
+                end)
+            end,
+        },
         source = function(needle)
+            if view.scope == "added" then
+                return vcpkg.search(needle, math.huge, added_index)
+            end
             if not index then
                 return {}
             end
-            local results = vcpkg.search(needle, math.huge, index)
-            for _, item in ipairs(extras) do
-                local _, matched = vcpkg.score(needle, item.name, item.description)
-                if not index[item.name] and (vim.trim(needle) == "" or matched > 0) then
-                    results[#results + 1] = item
-                end
-            end
-
+            local results = vcpkg.search(needle, math.huge, all_index)
             if #results == 0 then
-                local hint = next(index) == nil and "catalogue unavailable · check VCPKG_ROOT"
-                    or "no matching packages · enter a port name manually"
+                local hint = next(index) == nil and "Catalogue unavailable · check VCPKG_ROOT"
+                    or "Enter a port absent from the catalogue"
                 return { { name = "Enter port name…", description = hint, manual = true } }
             end
             return results
         end,
         format = function(item)
-            local state = existing[item.name] and " · manifest" or ""
-            local detail = item.version and (item.version .. " · " .. item.description) or item.description
-            return item.name .. state, detail
+            if item.manual then
+                return item.name, ""
+            end
+            local mark = view.marked[item.name] and "● " or "  "
+            local detail = item.version or ""
+            if existing[item.name] then
+                detail = detail ~= "" and (detail .. " · added") or "added"
+            end
+            return mark .. item.name, detail
         end,
         preview = function(item, width)
             if item.manual then
@@ -1355,37 +1439,37 @@ browse_catalogue = function(manifest, back, query, initial_index)
             end
             local dependency = existing[item.name]
             local pin = vcpkg.override_label(manifest, item.name)
-            local status = {
-                item.version and ("Catalogue " .. item.version) or "Version unavailable",
-                installed[item.name] and ("installed " .. installed[item.name]) or "not installed",
-                pin and ("pinned " .. pin)
-                    or (dependency and dependency.version and ("minimum " .. dependency.version))
-                    or (dependency and "in manifest" or "available to add"),
+            local status = dependency and ("Added to " .. vim.fs.basename(manifest.path)) or "Available"
+            local version = pin and ("Pin " .. pin)
+                or (dependency and dependency.version and ("Minimum " .. dependency.version))
+                or ("Catalogue " .. (item.version or "—"))
+            local lines = {
+                item.name,
+                ("%s · %s"):format(status, version),
             }
-            local lines = { table.concat(status, " · ") }
-            local description = ""
+            local line = ""
             for word in item.description:gmatch("%S+") do
-                local next_line = description == "" and word or (description .. " " .. word)
-                if description ~= "" and vim.fn.strdisplaywidth(next_line) > width then
-                    lines[#lines + 1] = description
-                    if #lines == 3 then
-                        lines[3] = lines[3] .. "…"
-                        return lines
-                    end
-                    description = word
+                local next_line = line == "" and word or (line .. " " .. word)
+                if line ~= "" and vim.fn.strdisplaywidth(next_line) > width then
+                    lines[#lines + 1] = line
+                    line = word
                 else
-                    description = next_line
+                    line = next_line
                 end
             end
-            if description ~= "" then
-                lines[#lines + 1] = description
+            if line ~= "" then
+                lines[#lines + 1] = line
+            end
+            if installed[item.name] then
+                lines[#lines + 1] = "Installed " .. installed[item.name]
+            end
+            if dependency and #dependency.features > 0 then
+                lines[#lines + 1] = "Features " .. table.concat(dependency.features, ", ")
             end
             return lines
         end,
         on_choice = function(item, needle, position)
-            local return_to_results = function()
-                browse_catalogue(manifest, back, needle, position)
-            end
+            local return_to_results = reopen(needle, position)
             if item.manual then
                 manual_port(needle:match("^[a-z0-9%-]+$") and needle or nil, return_to_results)
             elseif existing[item.name] then
@@ -1396,6 +1480,7 @@ browse_catalogue = function(manifest, back, query, initial_index)
         end,
         on_close = back,
     })
+    return handle
 end
 
 open_dependencies = function(manifest)
@@ -1446,7 +1531,11 @@ end
 --- The key list, with what each key does.
 local KEY_HELP = {
     { "<CR>", "open the highlighted entry" },
-    { "a", "browse packages by name and description" },
+    { "<Tab>", "switch between Added and All in the browser" },
+    { "<C-t>", "mark or unmark a package" },
+    { "<C-a>/<C-d>", "add or remove the marked packages, or use the highlighted package" },
+    { "<C-o>", "project actions, including manifest and CMake output" },
+    { "<C-r>", "reload the catalogue and installed state" },
     { "/", "search the entries on this screen" },
     { "f", "pick the features of the highlighted dependency" },
     { "v", "manage the minimum version or exact pin of the highlighted dependency" },
@@ -1575,29 +1664,241 @@ local function main_items(manifest)
     return items
 end
 
-open_main = function(manifest)
-    open_screen({
-        title = "vcpkg manifest",
-        items = main_items(manifest),
-        footer = "<CR> select · a add · / find · o open · x configure · ? keys · q close",
-        keymaps = {
-            [ADD] = function()
-                browse_catalogue(manifest)
+local function find_from_cmake(manifest, back)
+    local buffer = require("orchlaunch.terminal").buffer()
+    local lines = buffer and vim.api.nvim_buf_get_lines(buffer, 0, -1, false) or {}
+    local names, seen = {}, {}
+    for _, line in ipairs(lines) do
+        local name = line:match('provided by%s+"([%w_.+-]+)"')
+            or line:match("Could NOT find%s+([%w_.+-]+)")
+            or line:match('Find([%w_.+-]+)%.cmake"')
+        if name and not seen[name:lower()] then
+            names[#names + 1] = name
+            seen[name:lower()] = true
+        end
+    end
+    local function search(name)
+        if name then
+            browse_catalogue(manifest, back, name)
+        else
+            back()
+        end
+    end
+    if #names == 0 then
+        menu.input({ title = "Find a missing CMake package", prompt = "package or library name" }, search)
+        return
+    end
+    local items = {}
+    for _, name in ipairs(names) do
+        items[#items + 1] = {
+            label = name,
+            hint = "search the vcpkg catalogue",
+            run = function()
+                search(name)
             end,
-            [FIND] = function()
-                find_dependency(manifest)
-            end,
-            [OPEN] = function()
-                open_raw(manifest)
-            end,
-            [CONFIGURE] = function()
-                configure()
-            end,
-            [KEYS] = function()
-                open_help(manifest)
-            end,
-        },
+        }
+    end
+    open_screen({ title = "Missing CMake packages", items = items, on_close = back })
+end
+
+local function select_checkout(back)
+    menu.input({
+        title = "vcpkg — Use a local checkout",
+        prompt = "checkout directory",
+        default = vcpkg.root() or "",
+    }, function(value)
+        local root = non_empty(value)
+        if not root then
+            back()
+            return
+        end
+        root = vim.uv.fs_realpath(vim.fn.expand(root))
+        if not root or vim.fn.isdirectory(vim.fs.joinpath(root, "ports")) == 0 then
+            menu.notify("Choose a vcpkg directory containing ports/", WARN)
+            back()
+            return
+        end
+        local state = require("orchlaunch.state")
+        local name = state.is_loaded() and state.active_cmake_profile() or nil
+        local profile = name and state.cmake_profile(name)
+        if profile then
+            local updated = vim.deepcopy(profile)
+            updated.environment = updated.environment or {}
+            updated.environment.VCPKG_ROOT = root
+            state.update_cmake_profile(name, updated)
+            if not state.save() then
+                state.update_cmake_profile(name, profile)
+                back()
+                return
+            end
+        else
+            vim.env.VCPKG_ROOT = root
+        end
+        vcpkg.reset_catalogue()
+        back()
+    end)
+end
+
+local function link_vcpkg_toolchain(back)
+    local state = require("orchlaunch.state")
+    local root = vcpkg.root()
+    local toolchain = root and vim.fs.joinpath(root, "scripts", "buildsystems", "vcpkg.cmake")
+    local profile_name = state.is_loaded() and state.active_cmake_profile() or nil
+    local profile = profile_name and state.cmake_profile(profile_name)
+    if not profile or not toolchain or vim.fn.filereadable(toolchain) == 0 then
+        menu.notify("An active OrchLaunch CMake profile and a vcpkg checkout are required", WARN)
+        back()
+        return
+    end
+
+    local cmake = require("orchlaunch.cmake")
+    local preset = cmake.resolved("configure") or {}
+    local cache = preset.cacheVariables or {}
+    local spec = cmake.configure_spec()
+    local env = spec.env or {}
+    local configured = preset.toolchainFile or cache.CMAKE_TOOLCHAIN_FILE or env.CMAKE_TOOLCHAIN_FILE
+    for _, arg in ipairs(spec.args) do
+        if arg:match("^%-DCMAKE_TOOLCHAIN_FILE[:=]") or arg == "--toolchain" or arg:match("^%-%-toolchain=") then
+            configured = arg
+            break
+        end
+    end
+    if configured then
+        menu.notify("The active CMake profile already selects a toolchain file", WARN)
+        back()
+        return
+    end
+
+    local updated = vim.deepcopy(profile)
+    updated.configure_args = updated.configure_args or {}
+    updated.configure_args[#updated.configure_args + 1] = "-DCMAKE_TOOLCHAIN_FILE=" .. toolchain
+    state.update_cmake_profile(profile.name, updated)
+    local ok = state.save()
+    if not ok then
+        state.update_cmake_profile(profile.name, profile)
+    else
+        menu.notify("Linked vcpkg to CMake profile " .. profile.name, INFO)
+    end
+    back()
+end
+
+local function update_checkout(manifest, back)
+    local root = vcpkg.root()
+    if not root or not vim.uv.fs_stat(vim.fs.joinpath(root, ".git")) then
+        menu.notify("The vcpkg catalogue has no local Git checkout to update", WARN)
+        back()
+        return
+    end
+    local origin = vim.api.nvim_get_current_win()
+    local buffer = vim.api.nvim_get_current_buf()
+    local function resume()
+        if vim.api.nvim_get_current_win() == origin and vim.api.nvim_get_current_buf() == buffer then
+            back()
+        end
+    end
+    local ok, err = pcall(vim.system, { "git", "-C", root, "pull", "--ff-only" }, {
+        text = true,
+        timeout = 60000,
+    }, vim.schedule_wrap(function(result)
+        if result.code ~= 0 then
+            menu.notify(non_empty(result.stderr) or "Could not update vcpkg", ERROR)
+            resume()
+            return
+        end
+        vcpkg.reset_catalogue()
+        vcpkg.load_search_index(vim.fs.dirname(manifest.path), function()
+            menu.notify("vcpkg checkout updated", INFO)
+            resume()
+        end, true)
+    end))
+    if not ok then
+        menu.notify(tostring(err), ERROR)
+        back()
+    else
+        menu.notify("Updating vcpkg checkout…", INFO)
+    end
+end
+
+open_project_actions = function(manifest, back, manual)
+    local items = vim.tbl_filter(function(item)
+        return item.label ~= "Add packages…" and item.label ~= "Find dependency…"
+    end, main_items(manifest))
+    if manual then
+        table.insert(items, 2, { label = "Add a port by name…", run = manual })
+    end
+    table.insert(items, #items, {
+        label = "CMake output",
+        run = function()
+            if not require("orchlaunch.terminal").focus() then
+                menu.notify("No CMake output yet", INFO)
+                back()
+            end
+        end,
     })
+    table.insert(items, #items, {
+        label = "Find missing packages from CMake…",
+        run = function()
+            find_from_cmake(manifest, back)
+        end,
+    })
+    table.insert(items, #items, {
+        label = "vcpkg catalogue log",
+        run = function()
+            local lines = vcpkg.search_log(vim.fs.dirname(manifest.path))
+            if not lines then
+                menu.notify("No vcpkg command output yet", INFO)
+                back()
+                return
+            end
+            local buffer = vim.api.nvim_create_buf(false, true)
+            vim.bo[buffer].bufhidden = "wipe"
+            vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+            vim.bo[buffer].modifiable = false
+            vim.keymap.set("n", "q", function()
+                if vim.api.nvim_buf_is_valid(buffer) then
+                    vim.api.nvim_buf_delete(buffer, { force = true })
+                end
+                back()
+            end, { buffer = buffer, desc = "Return to packages" })
+            vim.api.nvim_set_current_buf(buffer)
+        end,
+    })
+    table.insert(items, #items, {
+        label = "Use a local vcpkg checkout…",
+        hint = vcpkg.root() or "choose the directory containing ports/",
+        run = function()
+            select_checkout(back)
+        end,
+    })
+    table.insert(items, #items, {
+        label = "Link vcpkg to active CMake profile",
+        run = function()
+            link_vcpkg_toolchain(back)
+        end,
+    })
+    table.insert(items, #items, {
+        label = "Update vcpkg checkout",
+        hint = "fast-forward the local repository and reload the catalogue",
+        run = function()
+            update_checkout(manifest, back)
+        end,
+    })
+    table.insert(items, #items, {
+        label = "CMake profiles and toolchain…",
+        run = function()
+            vim.cmd.OrchLaunchCMake()
+        end,
+    })
+    open_screen({
+        title = "vcpkg — Project actions",
+        items = items,
+        footer = "Enter select · Esc back to packages",
+        on_close = back,
+    })
+end
+
+open_main = function(manifest)
+    return browse_catalogue(manifest)
 end
 
 --- The screens as pure item builders, for tests and for other callers that
@@ -1618,8 +1919,77 @@ M.screens = {
 -- Entry point
 -- ============================================================================
 
+local function create_manifest(dir, names, back)
+    menu.input({
+        title = "vcpkg — New manifest",
+        prompt = "package name",
+        default = vim.fs.basename(dir),
+    }, function(name)
+        name = non_empty(name)
+        if not name then
+            back()
+            return
+        end
+        local created, err = vcpkg.create(dir, name, names)
+        if not created then
+            menu.notify(tostring(err), ERROR)
+            back()
+            return
+        end
+        menu.notify("Created " .. manifest_label(created), INFO)
+        open_main(created)
+    end)
+end
+
+local function import_classic_packages(dir)
+    local packages = vcpkg.classic_installed()
+    if next(packages) == nil then
+        menu.notify("No packages found in the classic vcpkg install tree", INFO)
+        M.open()
+        return
+    end
+    local index = {}
+    for name, version in pairs(packages) do
+        index[name] = { description = "", version = version }
+    end
+    local marked = {}
+    local handle
+    handle = require("orchlaunch.ui.finder").open({
+        title = "vcpkg — Import classic packages",
+        status = function()
+            return ("Import installed packages · %d marked"):format(vim.tbl_count(marked))
+        end,
+        footer = "^T mark · ^A create manifest · Esc back",
+        source = function(query)
+            return vcpkg.search(query, math.huge, index)
+        end,
+        format = function(item)
+            return (marked[item.name] and "● " or "  ") .. item.name, item.version
+        end,
+        actions = {
+            ["<C-t>"] = function(item)
+                if item then
+                    marked[item.name] = not marked[item.name] or nil
+                    handle.refresh()
+                end
+            end,
+            ["<C-a>"] = function(_, _, _, close)
+                local names = vim.tbl_keys(marked)
+                if #names == 0 then
+                    menu.notify("Mark packages to import with Ctrl-T", INFO)
+                    return
+                end
+                table.sort(names)
+                close()
+                create_manifest(dir, names, M.open)
+            end,
+        },
+        on_close = M.open,
+    })
+end
+
 --- Opens the manifest screen; offers to create `vcpkg.json` when it is missing.
----@return any? handle nui menu handle (nil with the picker fallback)
+---@return any? handle browser or manifest creation menu
 function M.open()
     vcpkg.reset_catalogue()
     local manifest, err = vcpkg.load()
@@ -1632,12 +2002,10 @@ function M.open()
         if manifest.had_comments then
             menu.notify("vcpkg.json has comments; saving from the menu rewrites it without them", WARN)
         end
-        open_main(manifest)
-        return nil
+        return open_main(manifest)
     end
 
     local dir = vcpkg.dir()
-    local suggested = vim.fs.basename(dir)
     return open_screen({
         title = "vcpkg manifest",
         items = {
@@ -1646,23 +2014,14 @@ function M.open()
                 label = "Create vcpkg manifest…",
                 hint = vcpkg.FILE,
                 run = function()
-                    menu.input({
-                        title = "vcpkg — new manifest",
-                        prompt = "package name",
-                        default = suggested,
-                    }, function(name)
-                        name = vim.trim(name or "")
-                        if name == "" then
-                            return
-                        end
-                        local created, create_err = vcpkg.create(dir, name)
-                        if not created then
-                            menu.notify(tostring(create_err), ERROR)
-                            return
-                        end
-                        menu.notify("created " .. manifest_label(created), INFO)
-                        open_main(created)
-                    end)
+                    create_manifest(dir, nil, M.open)
+                end,
+            },
+            {
+                label = "Import classic packages…",
+                hint = "select installed packages for a new vcpkg.json",
+                run = function()
+                    import_classic_packages(dir)
                 end,
             },
             {

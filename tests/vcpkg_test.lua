@@ -458,6 +458,7 @@ local saved_open, saved_menu = finder.open, menu.open
 local dialog, screen
 finder.open = function(opts)
     dialog = opts
+    return { refresh = function() end }
 end
 menu.open = function(opts)
     screen = opts
@@ -499,6 +500,62 @@ h.eq("the browser includes dependencies already in the manifest", results[1].nam
 dialog.on_choice(results[1], "libcrul", 1)
 screen.on_close()
 h.eq("returning to the browser restores the query", dialog.query, "libcrul")
+-- Marks survive changing the query, and groups refresh after each batch.
+dialog.actions["<C-t>"](dialog.source("zlib")[1])
+dialog.actions["<C-t>"](dialog.source("sqlite3")[1])
+dialog.actions["<C-a>"](nil)
+local batch_manifest = assert(vcpkg.load(minimum_manifest.path))
+h.check("batch add writes both marked ports", vcpkg.has_dependency(batch_manifest, "zlib")
+    and vcpkg.has_dependency(batch_manifest, "sqlite3"))
+dialog.actions["<Tab>"]()
+local added = dialog.source("")
+h.eq("Added contains only the three manifest entries", #added, 3)
+for _, item in ipairs(added) do
+    if item.name ~= "libcurl" then
+        dialog.actions["<C-t>"](item)
+    end
+end
+dialog.actions["<C-d>"](nil)
+batch_manifest = assert(vcpkg.load(minimum_manifest.path))
+h.eq("batch removal keeps the unmarked package", #vcpkg.dependencies(batch_manifest), 1)
+h.eq("batch removal refreshes Added in place", dialog.source("")[1].name, "libcurl")
+
+-- The missing-manifest menu can stage an import from the classic status file.
+h.write(checkout .. "/installed/vcpkg/status", "Package: fmt\nVersion: 10.1.0\nStatus: install ok installed\n")
+local import_dir = h.tempdir()
+local previous_dir = vim.fn.getcwd()
+vim.cmd.cd(import_dir)
+local original_input = menu.input
+menu.input = function(_, callback)
+    callback("import-demo")
+end
+require("orchlaunch.ui.vcpkg_menu").open()
+assert(find_item(screen.items, "Import classic packages…")).run()
+h.eq("import lists classic installed ports", dialog.source("")[1].version, "10.1.0")
+dialog.actions["<C-t>"](dialog.source("")[1])
+dialog.actions["<C-a>"](nil, nil, nil, function() end)
+local imported = assert(vcpkg.load(import_dir .. "/vcpkg.json"))
+h.eq("import creates a manifest with the selected dependency", imported.data.dependencies[1], "fmt")
+menu.input = original_input
+vim.cmd.cd(previous_dir)
+-- Link a real OrchLaunch profile without dropping existing configure flags.
+local profile_project = h.tempdir()
+require("orchlaunch").create_project(profile_project)
+local state = require("orchlaunch.state")
+state.add_cmake_profile({
+    name = "Test",
+    configure_args = { "-DCMAKE_BUILD_TYPE=Debug" },
+})
+assert(state.save())
+h.write(checkout .. "/scripts/buildsystems/vcpkg.cmake", "# test toolchain")
+assert(find_item(screens.main(batch_manifest), "Add packages…")).run()
+dialog.actions["<C-o>"](nil, "", 1, function() end)
+assert(find_item(screen.items, "Link vcpkg to active CMake profile")).run()
+state.reload()
+local linked_args = state.cmake_settings().configure_args
+h.eq("toolchain linking keeps the existing configure flags", linked_args[1], "-DCMAKE_BUILD_TYPE=Debug")
+h.eq("toolchain linking persists the checkout path", linked_args[2],
+    "-DCMAKE_TOOLCHAIN_FILE=" .. checkout .. "/scripts/buildsystems/vcpkg.cmake")
 finder.open, menu.open = saved_open, saved_menu
 
 -- The CLI catalogue is shared by concurrent lookups, then refreshed explicitly.
@@ -539,6 +596,7 @@ h.check("explicit refresh replaces the cached index", vim.wait(2000, function()
     return refreshed ~= nil and refreshed ~= first_index
 end))
 h.eq("refresh runs the CLI again", #vim.fn.readfile(project .. "/calls"), 2)
+h.contains("the log records the catalogue command", vcpkg.search_log(project)[1], "search --x-json")
 
 vim.env.VCPKG_ROOT = previous_root
 vcpkg.reset_catalogue()

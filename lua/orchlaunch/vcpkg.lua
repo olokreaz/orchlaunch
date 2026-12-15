@@ -183,9 +183,10 @@ end
 --- Creates a manifest for `dir` when there is none yet.
 ---@param dir string
 ---@param name string
+---@param dependencies? string[]
 ---@return OrchVcpkgManifest? manifest
 ---@return string? error
-function M.create(dir, name)
+function M.create(dir, name, dependencies)
     local path = vim.fs.joinpath(dir, M.FILE)
     if vim.fn.filereadable(path) == 1 then
         return M.load(path)
@@ -199,6 +200,7 @@ function M.create(dir, name)
             ["$schema"] = M.SCHEMA,
             name = name,
             version = "0.1.0",
+            dependencies = dependencies,
         },
     }
 
@@ -703,7 +705,14 @@ local catalogue = {
 --- The vcpkg checkout the catalogue is read from.
 ---@return string?
 function M.root()
-    local root = vim.env.VCPKG_ROOT
+    local root
+    if state.is_loaded() then
+        local environment = state.cmake_settings().environment or {}
+        if environment.VCPKG_ROOT ~= nil then
+            root = state.resolve_environment({ VCPKG_ROOT = environment.VCPKG_ROOT }).VCPKG_ROOT
+        end
+    end
+    root = root or vim.env.VCPKG_ROOT
     if not root or root == "" then
         local executable = vim.fn.exepath("vcpkg")
         root = executable ~= "" and vim.fs.dirname(vim.uv.fs_realpath(executable) or executable) or nil
@@ -819,7 +828,7 @@ function M.index()
 end
 
 -- Project configuration and overlay ports can change what vcpkg lists.
-local search_cache = {}
+local search_cache, search_logs = {}, {}
 local SEARCH_CACHE_SECONDS = 300
 
 local function search_executable()
@@ -862,8 +871,9 @@ function M.load_search_index(directory, callback, refresh)
         return
     end
     directory = vim.fn.fnamemodify(directory, ":p")
+    local root = M.root()
     local key = table.concat({
-        directory, executable, vim.env.VCPKG_ROOT or "", vim.env.VCPKG_OVERLAY_PORTS or "",
+        directory, executable, root or vim.env.VCPKG_ROOT or "", vim.env.VCPKG_OVERLAY_PORTS or "",
     }, "\n")
     local cached = search_cache[key]
     if cached and cached.callbacks then
@@ -877,6 +887,12 @@ function M.load_search_index(directory, callback, refresh)
     local request = { callbacks = { callback } }
     search_cache[key] = request
     local function finish(result)
+        search_logs[directory] = {
+            ("%s search --x-json"):format(executable),
+            ("Directory %s · exit %d"):format(directory, result.code),
+            result.stderr or "",
+            result.stdout or "",
+        }
         local index = result.code == 0 and decode_catalogue(result.stdout) or nil
         local ttl = index and SEARCH_CACHE_SECONDS or 15
         index = index or M.index()
@@ -888,12 +904,18 @@ function M.load_search_index(directory, callback, refresh)
 
     local ok = pcall(vim.system, { executable, "search", "--x-json" }, {
         cwd = directory,
+        env = root and { VCPKG_ROOT = root } or nil,
         text = true,
         timeout = 15000,
     }, vim.schedule_wrap(finish))
     if not ok then
-        finish({ code = -1 })
+        finish({ code = -1, stderr = "Could not start vcpkg" })
     end
+end
+
+function M.search_log(directory)
+    local log = search_logs[vim.fn.fnamemodify(directory, ":p")]
+    return log and vim.split(table.concat(log, "\n"), "\n", { plain = true }) or nil
 end
 
 --- Description/version/homepage of a port, read from its manifest on demand
@@ -1084,6 +1106,16 @@ function M.parse_status(text)
     return out
 end
 
+local function read_status(path)
+    local ok, lines = pcall(vim.fn.readfile, path)
+    return ok and M.parse_status(table.concat(lines, "\n")) or {}
+end
+
+function M.classic_installed()
+    local root = M.root()
+    return root and read_status(vim.fs.joinpath(root, "installed", "vcpkg", "status")) or {}
+end
+
 --- Status files that can describe this project's install tree, best first:
 --- the manifest-mode tree under the source and build directories (vcpkg puts
 --- it in `vcpkg_installed`), then classic mode's `$VCPKG_ROOT/installed`.
@@ -1134,11 +1166,8 @@ function M.installed()
     local installed = {}
     for _, path in ipairs(M.status_candidates()) do
         if vim.fn.filereadable(path) == 1 then
-            local ok, lines = pcall(vim.fn.readfile, path)
-            if ok and type(lines) == "table" then
-                for name, version in pairs(M.parse_status(table.concat(lines, "\n"))) do
-                    installed[name] = installed[name] or version
-                end
+            for name, version in pairs(read_status(path)) do
+                installed[name] = installed[name] or version
             end
         end
     end

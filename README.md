@@ -314,18 +314,19 @@ follow it.
 
 ### vcpkg manifest — `vcpkg.json`
 
-`:OrchLaunchVcpkg` opens the project manifest. Choose **Add packages…**
-or press `a` to search by package name and description, including fragments
-and common typos. The browser previews versions and descriptions and opens
-existing dependencies for editing. Press `f` for features or `v` for the version in the add
-screen, then press `a` or select **Add** to write the dependency and return to
-the search. The browser caches the results of `vcpkg search --x-json` in memory
-for five minutes. Press `Ctrl-r` to reload it. From **Dependencies**, press `v` to choose
-a minimum version or exact pin, including the port revision. **Configure CMake**
-installs the manifest through the vcpkg toolchain.
+`:OrchLaunchVcpkg` opens a package workspace with live fuzzy search and a
+preview. Press `Tab` to switch between **All** packages and **Added** manifest
+dependencies. Mark packages with `Ctrl-t` and add or remove them together with
+`Ctrl-a` or `Ctrl-d`. Press Enter for package details, including `f` for features
+and `v` for a minimum version or exact pin.
+
+`Ctrl-o` opens project actions for the manifest, checkout and CMake profile,
+configuration and output. `Ctrl-r` reloads the vcpkg catalogue. If the project
+has no `vcpkg.json`, the menu can create one or import selected packages
+from the classic vcpkg install tree.
 
 The manifest lives next to the CMake project (`cmake.source_dir`), in the
-`.orch` root, or in the current directory. The menu can create it when missing.
+`.orch` root, or in the current directory.
 
 Edits are written immediately and atomically, so the next configure sees them.
 A bare port stays a plain string entry until you give it features or a
@@ -480,7 +481,7 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
-| `:OrchLaunchVcpkg` | Manage the vcpkg manifest (nui menu) |
+| `:OrchLaunchVcpkg` | Browse packages and manage the vcpkg manifest |
 | `:OrchLaunchCMakeProject` | Set the CMake project directory |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
