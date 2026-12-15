@@ -179,7 +179,7 @@ local function resolved_version(manifest, dependency)
     if dependency.version then
         return ">= " .. dependency.version
     end
-    local installed = vcpkg.installed_version(dependency.name)
+    local installed = vcpkg.installed_version(dependency.name, true)
     return installed and ("installed " .. installed) or nil
 end
 
@@ -202,7 +202,7 @@ local function version_items(name, current)
         },
     }
 
-    local installed = vcpkg.installed_version(name)
+    local installed = vcpkg.installed_version(name, true)
     for _, entry in ipairs(vcpkg.versions(name)) do
         local parts = { entry.scheme }
         if installed == entry.label then
@@ -722,7 +722,7 @@ end
 local function dependency_items(manifest, dependency, back)
     local port = vcpkg.port(dependency.name)
     local pinned = vcpkg.override_label(manifest, dependency.name)
-    local installed = vcpkg.installed_version(dependency.name)
+    local installed = vcpkg.installed_version(dependency.name, true)
     local available = port and #port.features or 0
 
     local header_parts = { dependency.name }
@@ -1250,7 +1250,7 @@ browse_catalogue = function(manifest, back, query, initial_index, view)
     local index, handle
     local existing, added_index, all_index = {}, {}, {}
     local added_count, catalogue_count = 0, 0
-    local installed = vcpkg.installed()
+    local installed = vcpkg.installed(true)
 
     local function reopen(needle, position)
         return function()
@@ -1372,7 +1372,7 @@ browse_catalogue = function(manifest, back, query, initial_index, view)
         end,
         on_refresh = function()
             vcpkg.reset_installed()
-            installed = vcpkg.installed()
+            installed = vcpkg.installed(true)
             load(true)
         end,
         query = query,

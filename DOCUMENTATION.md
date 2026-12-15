@@ -812,10 +812,9 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   checkout's Git commit as the builtin baseline when the manifest needs one.
   `Manifest fields…` also supports setting the baseline manually.
 - **Installed state**: the dependency list and screens read the vcpkg `status`
-  file of the project's install tree (`vcpkg_installed/vcpkg/status`, per-triplet
-  trees, `$VCPKG_ROOT/installed/vcpkg/status`) and show `installed <version>` /
-  `[installed <version>]`, so the manifest and what is actually built are
-  visible side by side.
+  file of the project's install tree (`vcpkg_installed/vcpkg/status` or
+  per-triplet trees). The classic install tree is available for importing
+  packages into a new manifest.
 - Manifest lookup: the CMake project directory (`cmake.source_dir`), else the
   `.orch` root, else the cwd. With no `vcpkg.json`, the menu offers to create
   one (name + `0.1.0` + `$schema`) or import selected classic-mode packages

@@ -525,6 +525,9 @@ h.write(checkout .. "/installed/vcpkg/status", "Package: fmt\nVersion: 10.1.0\nS
 local import_dir = h.tempdir()
 local previous_dir = vim.fn.getcwd()
 vim.cmd.cd(import_dir)
+vcpkg.reset_installed()
+h.eq("the classic install tree remains available for import", vcpkg.installed().fmt, "10.1.0")
+h.eq("the workspace does not treat the classic tree as installed for this project", vcpkg.installed(true).fmt, nil)
 local original_input = menu.input
 menu.input = function(_, callback)
     callback("import-demo")

@@ -766,6 +766,7 @@ end
 --- Drops only the cached install state (after a vcpkg install).
 function M.reset_installed()
     catalogue.installed = nil
+    catalogue.project_installed = nil
 end
 
 ---@param manifest table
@@ -1119,8 +1120,9 @@ end
 --- Status files that can describe this project's install tree, best first:
 --- the manifest-mode tree under the source and build directories (vcpkg puts
 --- it in `vcpkg_installed`), then classic mode's `$VCPKG_ROOT/installed`.
+---@param project_only? boolean Exclude the shared classic install tree.
 ---@return string[]
-function M.status_candidates()
+function M.status_candidates(project_only)
     local out = {}
     local roots = { M.dir() }
     if state.is_loaded() then
@@ -1147,7 +1149,7 @@ function M.status_candidates()
         end
     end
 
-    local vcpkg_root = M.root()
+    local vcpkg_root = not project_only and M.root()
     if vcpkg_root then
         out[#out + 1] = vim.fs.joinpath(vcpkg_root, "installed", "vcpkg", "status")
     end
@@ -1155,16 +1157,17 @@ function M.status_candidates()
     return out
 end
 
---- Installed package versions, read from the first status file that exists
---- (cached for the session — `M.reset_installed()` refreshes it).
+--- Reads installed package versions from the available status files.
+---@param project_only? boolean Exclude the shared classic install tree.
 ---@return table<string, string>
-function M.installed()
-    if catalogue.installed then
-        return catalogue.installed
+function M.installed(project_only)
+    local key = project_only and "project_installed" or "installed"
+    if catalogue[key] then
+        return catalogue[key]
     end
 
     local installed = {}
-    for _, path in ipairs(M.status_candidates()) do
+    for _, path in ipairs(M.status_candidates(project_only)) do
         if vim.fn.filereadable(path) == 1 then
             for name, version in pairs(read_status(path)) do
                 installed[name] = installed[name] or version
@@ -1172,15 +1175,16 @@ function M.installed()
         end
     end
 
-    catalogue.installed = installed
+    catalogue[key] = installed
     return installed
 end
 
 --- The installed version of one port, if the install tree is known.
 ---@param name string
+---@param project_only? boolean
 ---@return string? version
-function M.installed_version(name)
-    return M.installed()[name]
+function M.installed_version(name, project_only)
+    return M.installed(project_only)[name]
 end
 
 -- ============================================================================
