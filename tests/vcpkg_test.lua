@@ -396,8 +396,7 @@ end
 local port_screen = screens.port(manifest, "libcurl")
 h.contains("the port screen names the port", labels(port_screen), "Add libcurl")
 h.contains("it offers the features", labels(port_screen), "Features…")
-h.contains("it offers a version constraint", labels(port_screen), "Minimum version…")
-h.contains("it offers an exact pin", labels(port_screen), "Exact version…")
+h.contains("the add screen shows its version setting", labels(port_screen), "Version…")
 h.contains("it shows the homepage", labels(port_screen), "Open homepage")
 
 local feature_screen = screens.features("libcurl", { ssl = true })
@@ -464,7 +463,13 @@ menu.open = function(opts)
     screen = opts
 end
 
-assert(find_item(screens.port(versions_manifest, "libcurl"), "Minimum version…")).run()
+local _, keys = screens.port(versions_manifest, "libcurl")
+keys.f()
+assert(find_item(screen.items, "[ ] http2")).run()
+screen.on_close()
+assert(find_item(screen.items, "Version…")).run()
+h.contains("version settings offer an exact pin", labels(screen.items), "Exact version…")
+assert(find_item(screen.items, "Minimum version…")).run()
 dialog.on_choice(dialog.source("8.7.1")[1])
 h.eq("picking a version leaves the add draft unsaved", vim.fn.filereadable(versions_manifest.path), 0)
 assert(find_item(screen.items, "Default features")).run()
@@ -472,6 +477,7 @@ assert(find_item(screen.items, "Add libcurl")).run()
 local _, minimum = vcpkg.find(assert(vcpkg.load(versions_manifest.path)), "libcurl")
 h.eq("add with a selected release preserves its revision", minimum and minimum["version>="], "8.7.1#2")
 h.eq("add saves the default feature choice", minimum and minimum["default-features"], false)
+h.eq("add saves the staged feature", minimum and minimum.features[1], "http2")
 
 local dependency = vcpkg.dependencies(versions_manifest)[1]
 assert(find_item(screens.dependency(versions_manifest, dependency), "Pin exact version (override)…")).run()
@@ -487,7 +493,7 @@ local minimum_manifest = assert(vcpkg.load(versions_manifest.path))
 h.eq("switching to a minimum clears the pin", vcpkg.override_label(minimum_manifest, "libcurl"), nil)
 h.eq("switching to a minimum saves the chosen release", vcpkg.dependencies(minimum_manifest)[1].version, "8.6.0")
 
-assert(find_item(screens.main(minimum_manifest), "Browse packages…")).run()
+assert(find_item(screens.main(minimum_manifest), "Add packages…")).run()
 local results = dialog.source("libcrul")
 h.eq("the browser includes dependencies already in the manifest", results[1].name, "libcurl")
 dialog.on_choice(results[1], "libcrul", 1)

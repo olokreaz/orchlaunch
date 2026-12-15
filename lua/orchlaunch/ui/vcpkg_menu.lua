@@ -4,7 +4,7 @@
 -- keyboard picker when nui is absent) for the project's `vcpkg.json`:
 --
 --   Dependencies (N)      list ports with their constraints + what they are
---   Browse packages…      search the catalogue by name and description,
+--   Add packages…         search the catalogue by name and description,
 --                         then add a port or manage a manifest dependency
 --   Overrides (N)         pin exact versions (vcpkg `overrides`)
 --   Manifest fields…      name, version*, builtin-baseline, description
@@ -541,32 +541,10 @@ local function port_items(manifest, name, back, draft)
     local features = selected_list(name, draft.features)
     local version = draft.choice and ((draft.pin and "exact " or "minimum ") .. draft.choice.label)
         or "registry default"
-    local items = {
-        { separator = true, label = info.version and (name .. " · " .. info.version) or name },
-    }
-    if info.description and info.description ~= "" then
-        items[#items + 1] = { separator = true, label = info.description }
+    local function edit_draft_features()
+        open_feature_picker(name, draft.features, { on_close = reopen })
     end
-    vim.list_extend(items, {
-        {
-            label = "Features…",
-            hint = #features > 0 and table.concat(features, ", ") or "choose optional features",
-            run = function()
-                open_feature_picker(name, draft.features, { on_close = reopen })
-            end,
-        },
-        {
-            label = "Default features",
-            hint = draft.default_features == false and "disabled" or "enabled",
-            run = function()
-                if draft.default_features == false then
-                    draft.default_features = nil
-                else
-                    draft.default_features = false
-                end
-                reopen()
-            end,
-        },
+    local versions = {
         {
             label = "Minimum version…",
             hint = "set version>=",
@@ -581,9 +559,9 @@ local function port_items(manifest, name, back, draft)
                 stage_version(true)
             end,
         },
-    })
+    }
     if draft.choice then
-        items[#items + 1] = {
+        versions[#versions + 1] = {
             label = "Use registry default",
             hint = "clear " .. version,
             run = function()
@@ -592,6 +570,45 @@ local function port_items(manifest, name, back, draft)
             end,
         }
     end
+    local function edit_draft_version()
+        open_screen({
+            title = "vcpkg — " .. name .. " · Version",
+            items = versions,
+            footer = "<CR> select · <Esc> back",
+            on_close = reopen,
+        })
+    end
+
+    local items = {
+        { separator = true, label = info.version and (name .. " · " .. info.version) or name },
+    }
+    if info.description and info.description ~= "" then
+        items[#items + 1] = { separator = true, label = info.description }
+    end
+    vim.list_extend(items, {
+        {
+            label = "Features…",
+            hint = #features > 0 and table.concat(features, ", ") or "choose optional features",
+            run = edit_draft_features,
+        },
+        {
+            label = "Default features",
+            hint = draft.default_features == false and "disabled" or "enabled",
+            run = function()
+                if draft.default_features == false then
+                    draft.default_features = nil
+                else
+                    draft.default_features = false
+                end
+                reopen()
+            end,
+        },
+        {
+            label = "Version…",
+            hint = version,
+            run = edit_draft_version,
+        },
+    })
     if port and port.homepage then
         items[#items + 1] = {
             label = "Open homepage",
@@ -607,16 +624,20 @@ local function port_items(manifest, name, back, draft)
         hint = version,
         run = add,
     }
-    return items
+    return items, {
+        [ADD] = add,
+        [FEATURES] = edit_draft_features,
+        [VERSIONS] = edit_draft_version,
+    }
 end
 
 open_port = function(manifest, name, back, draft)
-    local items = port_items(manifest, name, back, draft)
+    local items, keymaps = port_items(manifest, name, back, draft)
     open_screen({
         title = "vcpkg — Add " .. name,
         items = items,
-        footer = "a add · <CR> select · <Esc> back",
-        keymaps = { [ADD] = items[#items].run },
+        footer = "f features · v version · a add · <Esc> back",
+        keymaps = keymaps,
         on_close = back or function()
             open_main(manifest)
         end,
@@ -1303,7 +1324,7 @@ browse_catalogue = function(manifest, back, query, initial_index)
         end,
         query = query,
         initial_index = initial_index,
-        footer = "<CR> select · ↑/↓ move · <C-r> refresh · <Esc> back",
+        footer = "<CR> configure · ↑/↓ move · <C-r> refresh · <Esc> back",
         source = function(needle)
             if not index then
                 return {}
@@ -1381,7 +1402,7 @@ open_dependencies = function(manifest)
     open_screen({
         title = "vcpkg — dependencies",
         items = dependency_list_items(manifest),
-        footer = "<CR> edit · / find · a browse · f features · v versions · d remove · ? keys",
+        footer = "<CR> edit · / find · a add · f features · v versions · d remove · ? keys",
         keymaps = {
             [ADD] = function()
                 browse_catalogue(manifest, function()
@@ -1500,8 +1521,8 @@ local function main_items(manifest)
             end,
         },
         {
-            label = "Browse packages…",
-            hint = "search by name or description · add or manage a package",
+            label = "Add packages…",
+            hint = "search the full catalogue by name or description",
             run = function()
                 browse_catalogue(manifest)
             end,
@@ -1558,7 +1579,7 @@ open_main = function(manifest)
     open_screen({
         title = "vcpkg manifest",
         items = main_items(manifest),
-        footer = "<CR> select · a browse · / find · o open · x configure · ? keys · q close",
+        footer = "<CR> select · a add · / find · o open · x configure · ? keys · q close",
         keymaps = {
             [ADD] = function()
                 browse_catalogue(manifest)

@@ -783,7 +783,7 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 ### vcpkg manifest
 - `:OrchLaunchVcpkg` opens a **nui.nvim menu** (`orchlaunch.ui.menu`, the action
   sibling of the picker) for the project's `vcpkg.json`: `Dependencies (N)`,
-  `Browse packages…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`,
+  `Add packages…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`,
   `Configure CMake (vcpkg install)`, `Open vcpkg.json`, and `Keys & help`.
   Use `a` to browse, `/` to find a manifest dependency, `f` for features,
   `v` for version settings, and `d` to remove a dependency or pin.
@@ -793,7 +793,8 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   and includes the project's dependencies. The preview shows the description, checkout and installed
   versions, and the manifest's minimum or pin. Use the arrow keys or
   `<C-n>`/`<C-p>` to move and Page Up/Page Down to scroll. Enter opens the
-  package. Features, default features and the selected version are staged until
+  package. Press `f` for optional features and `v` to choose a version.
+  Features, default features and the selected version are staged until
   you press `a` or choose **Add**. Saving or pressing Escape returns to the
   same search. If the catalogue
   is unavailable or has no matches, the browser offers manual port entry.

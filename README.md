@@ -314,10 +314,10 @@ follow it.
 
 ### vcpkg manifest — `vcpkg.json`
 
-`:OrchLaunchVcpkg` opens the project manifest. Choose **Browse packages…**
+`:OrchLaunchVcpkg` opens the project manifest. Choose **Add packages…**
 or press `a` to search by package name and description, including fragments
 and common typos. The browser previews versions and descriptions and opens
-existing dependencies for editing. Choose features and a version in the add
+existing dependencies for editing. Press `f` for features or `v` for the version in the add
 screen, then press `a` or select **Add** to write the dependency and return to
 the search. The browser caches the results of `vcpkg search --x-json` in memory
 for five minutes. Press `Ctrl-r` to reload it. From **Dependencies**, press `v` to choose
