@@ -314,14 +314,15 @@ follow it.
 
 ### vcpkg manifest — `vcpkg.json`
 
-`:OrchLaunchVcpkg` (or **vcpkg manifest** in the menu) opens a nui.nvim menu
-for the project's manifest: dependencies with their features/constraints, add
-and remove ports, `name`/`version`/`builtin-baseline`/`description`, a
-`builtin-baseline ← VCPKG_ROOT` shortcut, and **Configure CMake** — which is
-where the vcpkg toolchain installs the manifest (the output lands in the CMake
-output window). The manifest is looked up next to the CMake project
-(`cmake.source_dir`), else in the `.orch` root, else in the cwd; when there is
-none, the menu offers to create one.
+`:OrchLaunchVcpkg` opens the project manifest. Choose **Browse packages…**
+or press `a` to search by package name and description, including fragments
+and common typos. The browser previews versions and descriptions and opens
+existing dependencies for editing. From **Dependencies**, press `v` to choose
+a minimum version or exact pin, including the port revision. **Configure CMake**
+installs the manifest through the vcpkg toolchain.
+
+The manifest lives next to the CMake project (`cmake.source_dir`), in the
+`.orch` root, or in the current directory. The menu can create it when missing.
 
 Edits are written immediately and atomically, so the next configure sees them.
 A bare port stays a plain string entry until you give it features or a

@@ -348,6 +348,13 @@ h.check("the partial matches are the ports that own the words",
 h.eq("a query matching nothing stays empty", select(2, vcpkg.search("zzzqqq")), 0)
 h.eq("search results carry a score", type(vcpkg.search("zlib")[1].score), "number")
 
+h.eq("a transposed package name is found", vcpkg.search("libcrul")[1].name, "libcurl")
+h.eq("a typo in a description word is found", vcpkg.search("url trasnfer")[1].name, "libcurl")
+h.eq("a mixed query accepts a hyphen separator", vcpkg.search("libcurl-transfer")[1].name, "libcurl")
+add_port("multi-line", { "First sentence", "Second line mentions cryptography" })
+vcpkg.reset_catalogue()
+h.eq("later description lines are searchable", vcpkg.search("cryptography")[1].name, "multi-line")
+
 -- 12. installed versions ------------------------------------------------------
 local status_text = table.concat({
     "Package: zlib",
@@ -443,6 +450,46 @@ if clear_constraint then
     local _, record = vcpkg.find(reloaded_boost, "boost")
     h.eq("clearing the constraint is saved", type(record) == "table" and record["version>="] or nil, nil)
 end
+
+-- Exercise version selection through the real menu actions.
+local versions_manifest = assert(vcpkg.load(root .. "/versions-project/vcpkg.json"))
+versions_manifest.data = { ["builtin-baseline"] = string.rep("a", 40) }
+local finder = require("orchlaunch.ui.finder")
+local saved_open, saved_menu = finder.open, menu.open
+local dialog, screen
+finder.open = function(opts)
+    dialog = opts
+end
+menu.open = function(opts)
+    screen = opts
+end
+
+assert(find_item(screens.port(versions_manifest, "libcurl"), "Add with version>=…")).run()
+dialog.on_choice(dialog.source("8.7.1")[2])
+local _, minimum = vcpkg.find(assert(vcpkg.load(versions_manifest.path)), "libcurl")
+h.eq("add with a selected release preserves its revision", minimum and minimum["version>="], "8.7.1#2")
+
+local dependency = vcpkg.dependencies(versions_manifest)[1]
+assert(find_item(screens.dependency(versions_manifest, dependency), "Pin exact version (override)…")).run()
+dialog.on_choice(dialog.source("8.7.1")[2])
+local pinned_manifest = assert(vcpkg.load(versions_manifest.path))
+h.eq("pin writes the exact selected revision", vcpkg.override_label(pinned_manifest, "libcurl"), "8.7.1#2")
+h.eq("pin removes the previous minimum", vcpkg.dependencies(pinned_manifest)[1].version, nil)
+h.contains("the reopened editor shows the saved pin", screen.items[1].label, "pinned 8.7.1#2")
+
+assert(find_item(screen.items, "Version constraint (version>=)…")).run()
+dialog.on_choice(dialog.source("8.6.0")[2])
+local minimum_manifest = assert(vcpkg.load(versions_manifest.path))
+h.eq("switching to a minimum clears the pin", vcpkg.override_label(minimum_manifest, "libcurl"), nil)
+h.eq("switching to a minimum saves the chosen release", vcpkg.dependencies(minimum_manifest)[1].version, "8.6.0")
+
+assert(find_item(screens.main(minimum_manifest), "Browse packages…")).run()
+local results = dialog.source("libcrul")
+h.eq("the browser includes dependencies already in the manifest", results[1].name, "libcurl")
+dialog.on_choice(results[1], "libcrul", 1)
+screen.on_close()
+h.eq("returning to the browser restores the query", dialog.query, "libcrul")
+finder.open, menu.open = saved_open, saved_menu
 
 vim.env.VCPKG_ROOT = previous_root
 vcpkg.reset_catalogue()

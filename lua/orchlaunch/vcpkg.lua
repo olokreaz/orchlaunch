@@ -521,6 +521,14 @@ function M.find_override(manifest, name)
     return nil
 end
 
+--- Formats a version with its port revision as shown by vcpkg.
+function M.version_label(version, revision)
+    if version and revision and revision > 0 then
+        return ("%s#%d"):format(version, revision)
+    end
+    return version
+end
+
 --- The version `name` is pinned to, if any.
 ---@param manifest OrchVcpkgManifest
 ---@param name string
@@ -528,6 +536,11 @@ end
 function M.override_version(manifest, name)
     local _, entry = M.find_override(manifest, name)
     return entry and entry.version or nil
+end
+
+function M.override_label(manifest, name)
+    local _, entry = M.find_override(manifest, name)
+    return entry and M.version_label(entry.version, tonumber(entry["port-version"])) or nil
 end
 
 --- Pins `name` to `version`, replacing an existing override.
@@ -633,18 +646,44 @@ end
 --- `vcpkg x-update-baseline` does, without shelling out to vcpkg itself.
 ---@return string? baseline
 function M.suggested_baseline()
-    local root = vim.env.VCPKG_ROOT
-    if type(root) ~= "string" or root == "" or vim.fn.isdirectory(root) == 0 then
+    local root = M.root()
+    if not root then
         return nil
     end
     local ok, result = pcall(function()
-        return vim.system({ "git", "-C", root, "rev-parse", "HEAD" }, { text = true }):wait()
+        return vim.system({ "git", "-C", root, "rev-parse", "HEAD:versions/baseline.json", "HEAD" }, {
+            text = true,
+        }):wait()
     end)
-    if not ok or not result or result.code ~= 0 then
+    if not ok or result.code ~= 0 then
         return nil
     end
-    local head = vim.trim(result.stdout or "")
-    return head ~= "" and head or nil
+    return vim.trim(result.stdout or ""):match("%s*(%x+)$")
+end
+
+--- Enables version resolution for the builtin registry on the first versioned edit.
+function M.ensure_baseline(manifest)
+    if M.get_field(manifest, "builtin-baseline") then
+        return true
+    end
+
+    local embedded = M.get_field(manifest, "vcpkg-configuration")
+    local path = vim.fs.joinpath(vim.fs.dirname(manifest.path), "vcpkg-configuration.json")
+    local external, err = M.load(path)
+    if not external then
+        return false, err
+    end
+    local configuration = embedded or external.data
+    if type(configuration) == "table" and configuration["default-registry"] ~= nil then
+        return true
+    end
+
+    local baseline = M.suggested_baseline()
+    if not baseline then
+        return false, "set builtin-baseline in Manifest fields or configure a default registry first"
+    end
+    M.set_field(manifest, "builtin-baseline", baseline)
+    return true
 end
 
 -- ============================================================================
@@ -665,10 +704,14 @@ local catalogue = {
 ---@return string?
 function M.root()
     local root = vim.env.VCPKG_ROOT
-    if type(root) ~= "string" or root == "" or vim.fn.isdirectory(vim.fs.joinpath(root, "ports")) == 0 then
-        return nil
+    if not root or root == "" then
+        local executable = vim.fn.exepath("vcpkg")
+        root = executable ~= "" and vim.fs.dirname(vim.uv.fs_realpath(executable) or executable) or nil
     end
-    return root
+    if root and vim.fn.isdirectory(vim.fs.joinpath(root, "ports")) == 1 then
+        return root
+    end
+    return nil
 end
 
 --- Every port name in the local vcpkg checkout (cached for the session).
@@ -721,7 +764,9 @@ end
 local function manifest_description(manifest)
     local description = manifest.description
     if type(description) == "table" then
-        description = description[1]
+        description = table.concat(vim.tbl_filter(function(line)
+            return type(line) == "string"
+        end, description), " ")
     end
     if type(description) ~= "string" then
         return ""
@@ -762,7 +807,7 @@ function M.index()
             if manifest and type(manifest.data) == "table" then
                 index[name] = {
                     description = manifest_description(manifest.data),
-                    version = manifest_version(manifest.data),
+                    version = M.version_label(manifest_version(manifest.data), tonumber(manifest.data["port-version"])),
                 }
             end
         end
@@ -798,7 +843,7 @@ function M.describe(name)
     if manifest and manifest.exists and type(manifest.data) == "table" then
         info = {
             description = manifest_description(manifest.data),
-            version = manifest_version(manifest.data),
+            version = M.version_label(manifest_version(manifest.data), tonumber(manifest.data["port-version"])),
             homepage = type(manifest.data.homepage) == "string" and manifest.data.homepage or nil,
         }
     end
@@ -858,7 +903,7 @@ function M.port(name)
         port = {
             name = name,
             description = manifest_description(data),
-            version = manifest_version(data),
+            version = M.version_label(manifest_version(data), tonumber(data["port-version"])),
             homepage = type(data.homepage) == "string" and data.homepage or nil,
             default_features = default_features,
             features = features,
@@ -920,8 +965,7 @@ function M.versions(name)
                                 port_version = port_version,
                                 git_tree = type(record["git-tree"]) == "string" and record["git-tree"] or nil,
                                 -- vcpkg prints a port revision as `1.2.11#9`.
-                                label = port_version and port_version > 0 and ("%s#%d"):format(version, port_version)
-                                    or version,
+                                label = M.version_label(version, port_version),
                             }
                         end
                     end
@@ -943,16 +987,20 @@ end
 ---@param text string
 ---@return table<string, string> name -> installed version
 function M.parse_status(text)
-    local out, current = {}, nil
-    for line in (text or ""):gmatch("[^\n]+") do
+    local out = {}
+    local record = {}
+    for line in ((text or "") .. "\n\n"):gmatch("([^\n]*)\n") do
         if line:match("^%s*$") then
-            current = nil
-        elseif line:match("^Package:") then
-            local name = vim.trim(line:sub(9))
-            current = name ~= "" and name or nil
-        elseif line:match("^Version:") and current then
-            out[current] = vim.trim(line:sub(9))
-            current = nil
+            if record.Package and record.Version and not record.Feature
+                and (not record.Status or record.Status:match("%sinstalled$")) then
+                out[record.Package] = M.version_label(record.Version, tonumber(record["Port-Version"]))
+            end
+            record = {}
+        else
+            local field, value = line:match("^([%w%-]+):%s*(.-)%s*$")
+            if field then
+                record[field] = value
+            end
         end
     end
     return out
@@ -1032,100 +1080,108 @@ end
 -- Search: scored on the NAME and on the DESCRIPTION
 -- ============================================================================
 
---- Splits a query into lower-case tokens on whitespace/punctuation, so
---- "boost filesystem", "boost,fs" and "boost-filesystem" all decompose into
---- words `+`, `-` and `.` are kept: they are part of port names (`poco++`).
----@param query string
----@return string[]
+--- Splits a query on separators while retaining C++ and dotted names.
 function M.tokens(query)
     local out = {}
-    for token in ((query or ""):lower()):gmatch("[%w%+%-%.]+") do
+    for token in ((query or ""):lower()):gmatch("[%w%+%.]+") do
         out[#out + 1] = token
     end
     return out
 end
 
---- How well `name` matches `query` taken as ONE needle.
----
---- exact → prefix → substring (earlier is better) → subsequence (≥3 chars).
----@param query string lower-case
----@param name string
----@return integer? score nil when it does not match at all
-local function name_score(query, name)
-    local lower = name:lower()
-    if lower == query then
-        return 1000
+--- Allows one insertion, deletion, substitution, or adjacent transposition.
+local function one_edit(left, right)
+    local difference = #left - #right
+    if math.abs(difference) > 1 then
+        return false
     end
-    if lower:sub(1, #query) == query then
-        return 700
-    end
-    local at = lower:find(query, 1, true)
-    if at then
-        return 400 - math.min(at, 50)
-    end
-    if #query >= 3 then
-        local position = 1
-        for index = 1, #query do
-            local found = lower:find(query:sub(index, index), position, true)
-            if not found then
-                return nil
+    for at = 1, math.min(#left, #right) do
+        if left:byte(at) ~= right:byte(at) then
+            if difference > 0 then
+                return left:sub(at + 1) == right:sub(at)
+            elseif difference < 0 then
+                return left:sub(at) == right:sub(at + 1)
             end
-            position = found + 1
+            return left:sub(at + 1) == right:sub(at + 1)
+                or (left:byte(at) == right:byte(at + 1)
+                    and left:byte(at + 1) == right:byte(at)
+                    and left:sub(at + 2) == right:sub(at + 2))
         end
-        return 200
     end
-    return nil
+    return true
 end
 
---- How well one token matches a name: exact → prefix → inside → subsequence.
----@return integer? score
 local function token_in_name(token, name)
-    local lower = name:lower()
-    if lower == token then
+    if name == token then
         return 300
     end
-    if lower:sub(1, #token) == token then
-        return 220
+    local at = name:find(token, 1, true)
+    if at then
+        return at == 1 and 220 or 150
     end
-    if lower:find(token, 1, true) then
-        return 150
+    if #token >= 4 then
+        for word in name:gmatch("[%w%+%.]+") do
+            if one_edit(token, word) then
+                return 120
+            end
+        end
+        if one_edit(token, name) then
+            return 120
+        end
     end
     if #token >= 3 then
         local position = 1
         for index = 1, #token do
-            local found = lower:find(token:sub(index, index), position, true)
+            local found = name:find(token:sub(index, index), position, true)
             if not found then
-                return nil
+                return 0
             end
             position = found + 1
         end
-        return 90
+        return 55
     end
-    return nil
+    return 0
 end
 
---- How well one token matches a description: at a word start → anywhere.
----
---- Word-start matching is what makes "compress" find "A compression library":
---- a port's description rarely phrases the query the way the user types it.
----@return integer? score
 local function token_in_description(token, description)
-    local lower = (description or ""):lower()
-    if lower == "" then
-        return nil
-    end
-    local from = 1
-    while true do
-        local at = lower:find(token, from, true)
-        if not at then
-            return nil
+    local at = description:find(token, 1, true)
+    local best = 0
+    while at do
+        local before = description:sub(at - 1, at - 1)
+        if at == 1 or not before:match("%w") then
+            return description:sub(at + #token, at + #token):match("%w") and 75 or 85
         end
-        local before = at > 1 and lower:sub(at - 1, at - 1) or ""
-        if before == "" or not before:match("[%w]") then
-            return 70
+        if #token >= 4 then
+            best = 45
         end
-        from = at + 1
+        at = description:find(token, at + 1, true)
     end
+    if best == 0 and #token >= 4 then
+        for word in description:gmatch("[%w%+%.]+") do
+            if one_edit(token, word) then
+                return 35
+            end
+        end
+    end
+    return best
+end
+
+local function score_tokens(needle, tokens, name, description)
+    name = name:lower()
+    description = (description or ""):lower()
+    local score = name == needle and 1000 or token_in_name(needle, name)
+    local matched = 0
+    for _, token in ipairs(tokens) do
+        local best = math.max(token_in_name(token, name), token_in_description(token, description))
+        if best > 0 then
+            matched = matched + 1
+            score = score + best
+        end
+    end
+    if matched > 0 and description:find(needle, 1, true) then
+        score = score + 60
+    end
+    return score, matched, #tokens
 end
 
 --- Scores `name`/`description` against `query`.
@@ -1141,32 +1197,10 @@ end
 ---@return integer needed how many tokens the query had
 function M.score(query, name, description)
     local needle = vim.trim((query or ""):lower())
-    local tokens = M.tokens(needle)
-    if needle == "" or #tokens == 0 then
-        return 0, 0, 0
-    end
-
-    local score = name_score(needle, name) or 0
-    local matched = 0
-    for _, token in ipairs(tokens) do
-        local best = token_in_name(token, name) or 0
-        local described = token_in_description(token, description) or 0
-        if described > best then
-            best = described
-        end
-        if best > 0 then
-            matched = matched + 1
-            score = score + best
-        end
-    end
-    if matched > 0 and ((description or ""):lower()):find(needle, 1, true) then
-        score = score + 60
-    end
-
-    return score, matched, #tokens
+    return score_tokens(needle, M.tokens(needle), name, description)
 end
 
---- Ranks `names` against `query` by that same name score.
+--- Ranks `names` against `query` using the catalogue scorer.
 ---
 --- Pure, so the ordering is testable without a checkout.
 ---@param names string[]
@@ -1181,16 +1215,8 @@ function M.rank(names, query)
     local tokens = M.tokens(needle)
     local scored = {}
     for order, name in ipairs(names) do
-        local score = name_score(needle, name) or 0
-        local matched = 0
-        for _, token in ipairs(tokens) do
-            local best = token_in_name(token, name) or 0
-            if best > 0 then
-                matched = matched + 1
-                score = score + best
-            end
-        end
-        if score > 0 and (#tokens == 0 or matched > 0) then
+        local score, matched = score_tokens(needle, tokens, name)
+        if matched > 0 then
             scored[#scored + 1] = { name = name, score = score, order = order }
         end
     end
@@ -1238,8 +1264,9 @@ function M.search(query, limit)
 
     if needle ~= "" then
         local strict, loose = {}, {}
+        local tokens = M.tokens(needle)
         for _, entry in ipairs(entries) do
-            local score, matched, needed = M.score(needle, entry.name, entry.description)
+            local score, matched, needed = score_tokens(needle, tokens, entry.name, entry.description)
             entry.score = score
             if matched >= needed and needed > 0 then
                 strict[#strict + 1] = entry

@@ -92,4 +92,31 @@ h.check("the second finder opens", second ~= nil)
 vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
 h.check("escaping reports a cancel", closed)
 
+-- The highlight moves through results below the visible window.
+local many = {}
+for index = 1, 200 do
+    many[index] = ("package %03d"):format(index)
+end
+local selected, called = nil, 0
+finder.open({
+    title = "package browser",
+    source = function()
+        called = called + 1
+        return many
+    end,
+    initial_index = 198,
+    preview = function(item)
+        return { "Selected " .. item }
+    end,
+    on_choice = function(item)
+        selected = item
+    end,
+})
+local visible = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+h.check("only the visible results are rendered", #visible < #many)
+h.contains("the selected result starts in view", table.concat(visible, "\n"), "package 198")
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Down><CR>", true, false, true), "x", false)
+h.eq("navigation selects the highlighted result below the first page", selected, "package 199")
+h.eq("navigation reuses the query results", called, 1)
+
 h.done("searchable list")

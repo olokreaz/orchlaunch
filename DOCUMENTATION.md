@@ -783,37 +783,26 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 ### vcpkg manifest
 - `:OrchLaunchVcpkg` opens a **nui.nvim menu** (`orchlaunch.ui.menu`, the action
   sibling of the picker) for the project's `vcpkg.json`: `Dependencies (N)`,
-  `Add dependency…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`
-  (name, version\*, description, `builtin-baseline` + `builtin-baseline ←
-  VCPKG_ROOT`), `Configure CMake (vcpkg install)`, `Open vcpkg.json`, `Keys &
-  help`. Keys: `<CR>` select, `a` add, `/` find, `f` features, `v` versions,
-  `d` remove/unpin, `o` open the raw file, `x` configure, `?` keys,
-  `<Esc>`/`q` close; the border footer always lists them.
-- **Adding** a port goes through the searchable catalogue (`$VCPKG_ROOT/ports`),
-  then a **port screen** where the dependency is configured before it is
-  written: plain `Add`, `Features…` (the port manifest's real feature set as a
-  `[x]`/`[ ]` toggle list with each feature's description and a `default`
-  marker, plus `Custom feature…`), `Add with version>=…`, `Add pinned to an
-  exact version…` (writes `overrides`) and `Open homepage`. Ports already in the
-  manifest are hidden from the list.
-- **Search** (`orchlaunch.vcpkg.search`) scores every query word against BOTH
-  the port name and its description: name exact → prefix → substring →
-  subsequence, description word-start (so `compress` finds "A compression
-  library") → substring. All words must match (AND) for a port to qualify; when
-  nothing matches every word, the ports matching the most words are returned
-  instead of an empty list. The pure scorer (`M.score`, `M.tokens`, `M.rank`)
-  is exported and tested without a checkout.
-- **Versions** follow vcpkg's own levels. `Version constraint (version>=)…` and
-  `Pin exact version (override)…` both pick from the local versions database
-  (`$VCPKG_ROOT/versions/<letter>-/<port>.json`, newest first, port revisions
-  shown as `1.2.11#9`, the current value marked), with a `type a version by
-  hand…` escape hatch when the database has no entry. Pinning writes
-  `overrides` (with `port-version` when the revision is not 0) and drops a
-  contradicting `version>=` from the same port; unpinning is its own action and
-  `Overrides (N)` lists/removes pins. `default-features`, `host` and `platform`
-  are edited from the dependency screen (`set_constraint` with the `M.CLEAR`
-  sentinel for removals; the entry collapses back to a bare string when the last
-  constraint goes away).
+  `Browse packages…`, `Find dependency…`, `Overrides (N)`, `Manifest fields…`,
+  `Configure CMake (vcpkg install)`, `Open vcpkg.json`, and `Keys & help`.
+  Use `a` to browse, `/` to find a manifest dependency, `f` for features,
+  `v` for version settings, and `d` to remove a dependency or pin.
+- **Package browser** searches the local checkout and includes the project's
+  dependencies. The preview shows the description, checkout and installed
+  versions, and the manifest's minimum or pin. Use the arrow keys or
+  `<C-n>`/`<C-p>` to move and Page Up/Page Down to scroll. Enter opens the
+  package. Escape from the package returns to the same search. If the catalogue
+  is unavailable or has no matches, the browser offers manual port entry.
+- **Search** matches words across the package name and every line of its
+  description. It supports prefixes, name subsequences, and one typo per word
+  of at least four characters. When no package matches every term, results
+  with the most matching terms appear first.
+- **Versions** come from the local checkout's `versions` database, with manual
+  entry available. Use `version>=` for a minimum or an override for an exact
+  version. Both preserve port revisions such as `1.2.11#9`. Switching modes
+  replaces the previous setting. The first versioned edit uses the local
+  checkout's Git commit as the builtin baseline when the manifest needs one.
+  `Manifest fields…` also supports setting the baseline manually.
 - **Installed state**: the dependency list and screens read the vcpkg `status`
   file of the project's install tree (`vcpkg_installed/vcpkg/status`, per-triplet
   trees, `$VCPKG_ROOT/installed/vcpkg/status`) and show `installed <version>` /

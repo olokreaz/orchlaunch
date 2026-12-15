@@ -4,8 +4,8 @@
 -- keyboard picker when nui is absent) for the project's `vcpkg.json`:
 --
 --   Dependencies (N)      list ports with their constraints + what they are
---   Add dependency…       search the catalogue by name OR description, then
---                         edit the port before it is added (features, version)
+--   Browse packages…      search the catalogue by name and description,
+--                         then add a port or manage a manifest dependency
 --   Overrides (N)         pin exact versions (vcpkg `overrides`)
 --   Manifest fields…      name, version*, builtin-baseline, description
 --   Configure CMake       runs configure, which installs the manifest
@@ -47,11 +47,8 @@ local KEYS = "?"
 --- builders. Keyed by port name.
 local staged_features = {}
 
---- Manifest the add flow is working on (the feature picker returns to it).
-local staged_manifest = nil
-
 local open_main, open_dependencies, open_dependency, open_fields, open_help
-local open_overrides, open_port
+local open_overrides, open_port, dependency_record, browse_catalogue
 
 ---@param manifest OrchVcpkgManifest
 ---@return string
@@ -80,6 +77,39 @@ local function save(manifest)
     return true
 end
 
+--- Save a versioned edit and its initial baseline together.
+local function save_edit(manifest, edit, versioned)
+    local draft = vim.deepcopy(manifest)
+    if versioned then
+        local ok, err = vcpkg.ensure_baseline(draft)
+        if not ok then
+            menu.notify(err, WARN)
+            return false
+        end
+    end
+    local ok, err = edit(draft)
+    if not ok then
+        menu.notify(err, WARN)
+        return false
+    end
+    if not save(draft) then
+        return false
+    end
+    manifest.data = draft.data
+    manifest.exists = draft.exists
+    return true
+end
+
+local function set_version(manifest, name, choice, pin)
+    return save_edit(manifest, function(draft)
+        if pin then
+            return vcpkg.set_override(draft, name, choice.version, choice.port_version)
+        end
+        vcpkg.remove_override(draft, name)
+        return vcpkg.set_constraint(draft, name, { version = choice.label })
+    end, true)
+end
+
 ---@param manifest OrchVcpkgManifest
 local function open_raw(manifest)
     vim.cmd("edit " .. vim.fn.fnameescape(manifest.path))
@@ -93,7 +123,7 @@ local function configure()
         return
     end
     menu.notify("configuring — vcpkg installs the manifest here", INFO)
-    runner.configure_async()
+    runner.configure_async(vcpkg.reset_installed)
 end
 
 ---@param text? string
@@ -163,7 +193,7 @@ end
 ---@param dependency OrchVcpkgDependency
 ---@return string?
 local function resolved_version(manifest, dependency)
-    local pinned = vcpkg.override_version(manifest, dependency.name)
+    local pinned = vcpkg.override_label(manifest, dependency.name)
     if pinned then
         return "pinned " .. pinned
     end
@@ -193,15 +223,13 @@ local function version_items(name, current)
         },
     }
 
+    local installed = vcpkg.installed_version(name)
     for _, entry in ipairs(vcpkg.versions(name)) do
         local parts = { entry.scheme }
-        if entry.port_version and entry.port_version > 0 then
-            parts[#parts + 1] = ("port-version %d"):format(entry.port_version)
+        if installed == entry.label then
+            parts[#parts + 1] = "installed"
         end
-        if entry.git_tree then
-            parts[#parts + 1] = "git-tree " .. entry.git_tree:sub(1, 7)
-        end
-        if current and current == entry.version then
+        if current == entry.label then
             parts[#parts + 1] = "current"
         end
         items[#items + 1] = {
@@ -217,7 +245,7 @@ end
 
 --- Asks which version of `name` to use.
 ---@param name string
----@param opts { current?: string, on_choose: fun(choice: { version: string, port_version?: integer }), on_close?: fun() }
+---@param opts { current?: string, mode?: string, on_choose: fun(choice: { label: string, version: string, port_version?: integer }), on_close?: fun() }
 local function choose_version(name, opts)
     opts = opts or {}
     local items = version_items(name, opts.current)
@@ -235,7 +263,8 @@ local function choose_version(name, opts)
                 end
                 return
             end
-            opts.on_choose({ version = value })
+            local version, revision = value:match("^(.+)#(%d+)$")
+            opts.on_choose({ version = version or value, port_version = tonumber(revision), label = value })
         end)
     end
 
@@ -249,8 +278,16 @@ local function choose_version(name, opts)
     end
 
     local finder = require("orchlaunch.ui.finder")
+    local initial_index = 2
+    for index, item in ipairs(items) do
+        if not item.custom and item.label == opts.current then
+            initial_index = index
+            break
+        end
+    end
     finder.open({
-        title = ("vcpkg — versions of %s"):format(name),
+        title = ("vcpkg — %s · %s"):format(name, opts.mode or "versions"),
+        initial_index = initial_index,
         source = function(query)
             local needle = vim.trim(query:lower())
             local out = {}
@@ -424,7 +461,7 @@ end
 --- Features of an existing dependency, written straight into the manifest.
 ---@param manifest OrchVcpkgManifest
 ---@param dependency OrchVcpkgDependency
-local function edit_features(manifest, dependency)
+local function edit_features(manifest, dependency, back)
     local selected = {}
     for _, feature in ipairs(dependency.features) do
         selected[feature] = true
@@ -440,7 +477,7 @@ local function edit_features(manifest, dependency)
             save(manifest)
         end,
         on_close = function()
-            open_dependency(manifest, dependency)
+            open_dependency(manifest, dependency, back)
         end,
     })
 end
@@ -456,46 +493,32 @@ local function add_dependency(manifest, name, opts)
     opts = opts or {}
     local features = staged_features[name] or {}
 
-    local entry, err = vcpkg.add_dependency(manifest, name, {
-        version = opts.version,
-        features = features,
-    })
-    if not entry then
-        menu.notify(tostring(err), WARN)
-        open_dependencies(manifest)
-        return
+    local saved = save_edit(manifest, function(draft)
+        local entry, err = vcpkg.add_dependency(draft, name, {
+            version = opts.version,
+            features = features,
+        })
+        if not entry then
+            return false, err
+        end
+        if opts.pin then
+            return vcpkg.set_override(draft, name, opts.pin.version, opts.pin.port_version)
+        end
+        return true
+    end, opts.version ~= nil or opts.pin ~= nil)
+    if not saved then
+        return false
     end
-
-    if opts.pin then
-        vcpkg.set_override(manifest, name, opts.pin.version, opts.pin.port_version)
-    end
-
     staged_features[name] = nil
-    save(manifest)
-
-    local info = vcpkg.describe(name)
-    local version_note = ""
-    if opts.pin then
-        version_note = " pinned to " .. opts.pin.version
-    elseif opts.version then
-        version_note = " >= " .. opts.version
-    end
-    menu.notify(
-        ("added %s%s%s"):format(
-            name,
-            version_note,
-            info and info.description ~= "" and (" — " .. shorten(info.description, 50)) or ""
-        ),
-        INFO
-    )
     open_dependencies(manifest)
+    return true
 end
 
 --- Items of the "one port, before adding it" screen.
 ---@param manifest OrchVcpkgManifest
 ---@param name string
 ---@return OrchMenuItem[]
-local function port_items(manifest, name)
+local function port_items(manifest, name, back)
     local port = vcpkg.port(name)
     local staged = staged_features[name]
     if port and #port.features > 0 and staged == nil then
@@ -520,7 +543,9 @@ local function port_items(manifest, name)
             hint = count > 0 and ("with features: " .. table.concat(selected_list(name, staged), ", "))
                 or "plain dependency",
             run = function()
-                add_dependency(manifest, name, {})
+                if not add_dependency(manifest, name, {}) then
+                    open_port(manifest, name, back)
+                end
             end,
         },
         {
@@ -531,35 +556,41 @@ local function port_items(manifest, name)
             run = function()
                 open_feature_picker(name, staged, {
                     on_close = function()
-                        open_port(manifest, name)
+                        open_port(manifest, name, back)
                     end,
                 })
             end,
         },
         {
             label = "Add with version>=…",
-            hint = "constrain to at least a version from the local versions database",
+            hint = "set a minimum version",
             run = function()
                 choose_version(name, {
+                    mode = "minimum version",
                     on_choose = function(choice)
-                        add_dependency(manifest, name, { version = choice.version })
+                        if not add_dependency(manifest, name, { version = choice.label }) then
+                            open_port(manifest, name, back)
+                        end
                     end,
                     on_close = function()
-                        open_port(manifest, name)
+                        open_port(manifest, name, back)
                     end,
                 })
             end,
         },
         {
             label = "Add pinned to an exact version…",
-            hint = "writes an `overrides` entry, which vcpkg resolves exactly",
+            hint = "set an exact version including its port revision",
             run = function()
                 choose_version(name, {
+                    mode = "exact pin",
                     on_choose = function(choice)
-                        add_dependency(manifest, name, { pin = choice })
+                        if not add_dependency(manifest, name, { pin = choice }) then
+                            open_port(manifest, name, back)
+                        end
                     end,
                     on_close = function()
-                        open_port(manifest, name)
+                        open_port(manifest, name, back)
                     end,
                 })
             end,
@@ -572,7 +603,7 @@ local function port_items(manifest, name)
             hint = port.homepage,
             run = function()
                 vim.ui.open(port.homepage)
-                open_port(manifest, name)
+                open_port(manifest, name, back)
             end,
         }
     end
@@ -580,15 +611,16 @@ local function port_items(manifest, name)
     return items
 end
 
-open_port = function(manifest, name)
-    staged_manifest = manifest
+open_port = function(manifest, name, back)
     open_screen({
         title = "vcpkg — " .. name,
-        items = port_items(manifest, name),
+        items = port_items(manifest, name, back),
         footer = "<CR> select · <Esc> back · q close",
         on_close = function()
             staged_features[name] = nil
-            if staged_manifest == manifest then
+            if back then
+                back()
+            else
                 open_main(manifest)
             end
         end,
@@ -615,13 +647,82 @@ local function remove_dependency(manifest, dependency)
     open_dependencies(manifest)
 end
 
+local function dependency_version_items(manifest, dependency, reopen)
+    local pinned = vcpkg.override_label(manifest, dependency.name)
+    local items = {
+        {
+            label = "Version constraint (version>=)…",
+            hint = dependency.version and (">= " .. dependency.version)
+                or (pinned and "replaces the exact pin" or "any version the baseline resolves"),
+            run = function()
+                choose_version(dependency.name, {
+                    current = dependency.version,
+                    mode = "minimum version",
+                    on_choose = function(choice)
+                        set_version(manifest, dependency.name, choice, false)
+                        reopen()
+                    end,
+                    on_close = function()
+                        reopen()
+                    end,
+                })
+            end,
+        },
+        {
+            label = "Pin exact version (override)…",
+            hint = pinned and ("pinned to " .. pinned) or "none — vcpkg uses the baseline",
+            run = function()
+                choose_version(dependency.name, {
+                    current = pinned,
+                    mode = "exact pin",
+                    on_choose = function(choice)
+                        set_version(manifest, dependency.name, choice, true)
+                        reopen()
+                    end,
+                    on_close = function()
+                        reopen()
+                    end,
+                })
+            end,
+        },
+    }
+
+    if pinned then
+        items[#items + 1] = {
+            label = "Remove version pin",
+            hint = "drops the `overrides` entry, back to the baseline",
+            run = function()
+                save_edit(manifest, function(draft)
+                    return vcpkg.remove_override(draft, dependency.name)
+                end)
+                reopen()
+            end,
+        }
+    end
+
+    if dependency.version then
+        items[#items + 1] = {
+            label = "Clear version constraint",
+            hint = "drops `version>=`",
+            run = function()
+                save_edit(manifest, function(draft)
+                    return vcpkg.set_constraint(draft, dependency.name, { version = vcpkg.CLEAR })
+                end)
+                reopen()
+            end,
+        }
+    end
+
+    return items
+end
+
 --- Items of the "one dependency" screen.
 ---@param manifest OrchVcpkgManifest
 ---@param dependency OrchVcpkgDependency
 ---@return OrchMenuItem[]
-local function dependency_items(manifest, dependency)
+local function dependency_items(manifest, dependency, back)
     local port = vcpkg.port(dependency.name)
-    local pinned = vcpkg.override_version(manifest, dependency.name)
+    local pinned = vcpkg.override_label(manifest, dependency.name)
     local installed = vcpkg.installed_version(dependency.name)
     local available = port and #port.features or 0
 
@@ -646,7 +747,7 @@ local function dependency_items(manifest, dependency)
                     and (("%d selected: %s"):format(#dependency.features, table.concat(dependency.features, ", ")))
                 or (available > 0 and ("none selected · %d available"):format(available) or "none"),
             run = function()
-                edit_features(manifest, dependency)
+                edit_features(manifest, dependency, back)
             end,
         },
         {
@@ -659,78 +760,14 @@ local function dependency_items(manifest, dependency)
                     default_features = dependency.default_features == false and vcpkg.CLEAR or false,
                 })
                 save(manifest)
-                open_dependency(manifest, dependency)
+                open_dependency(manifest, dependency, back)
             end,
         },
         { separator = true, label = "version" },
-        {
-            label = "Version constraint (version>=)…",
-            hint = dependency.version and (">= " .. dependency.version)
-                or "any version the baseline resolves",
-            run = function()
-                choose_version(dependency.name, {
-                    current = dependency.version,
-                    on_choose = function(choice)
-                        vcpkg.set_constraint(manifest, dependency.name, { version = choice.version })
-                        save(manifest)
-                        open_dependency(manifest, dependency)
-                    end,
-                    on_close = function()
-                        open_dependency(manifest, dependency)
-                    end,
-                })
-            end,
-        },
-        {
-            label = "Pin exact version (override)…",
-            hint = pinned and ("pinned to " .. pinned) or "none — vcpkg uses the baseline",
-            run = function()
-                choose_version(dependency.name, {
-                    current = pinned,
-                    on_choose = function(choice)
-                        local _, err = vcpkg.set_override(manifest, dependency.name, choice.version, choice.port_version)
-                        if err then
-                            menu.notify(tostring(err), WARN)
-                            open_dependency(manifest, dependency)
-                            return
-                        end
-                        save(manifest)
-                        menu.notify(("pinned %s to %s"):format(dependency.name, choice.version), INFO)
-                        open_dependency(manifest, dependency)
-                    end,
-                    on_close = function()
-                        open_dependency(manifest, dependency)
-                    end,
-                })
-            end,
-        },
     }
-
-    if pinned then
-        items[#items + 1] = {
-            label = "Remove version pin",
-            hint = "drops the `overrides` entry, back to the baseline",
-            run = function()
-                if vcpkg.remove_override(manifest, dependency.name) then
-                    save(manifest)
-                    menu.notify("unpinned " .. dependency.name, INFO)
-                end
-                open_dependency(manifest, dependency)
-            end,
-        }
-    end
-
-    if dependency.version then
-        items[#items + 1] = {
-            label = "Clear version constraint",
-            hint = "drops `version>=`",
-            run = function()
-                vcpkg.set_constraint(manifest, dependency.name, { version = vcpkg.CLEAR })
-                save(manifest)
-                open_dependency(manifest, dependency)
-            end,
-        }
-    end
+    vim.list_extend(items, dependency_version_items(manifest, dependency, function()
+        open_dependency(manifest, dependency, back)
+    end))
 
     items[#items + 1] = { separator = true, label = "build" }
     items[#items + 1] = {
@@ -741,7 +778,7 @@ local function dependency_items(manifest, dependency)
                 host = dependency.host and vcpkg.CLEAR or true,
             })
             save(manifest)
-            open_dependency(manifest, dependency)
+            open_dependency(manifest, dependency, back)
         end,
     }
     items[#items + 1] = {
@@ -753,12 +790,16 @@ local function dependency_items(manifest, dependency)
                 prompt = "platform expression (empty: all)",
                 default = dependency.platform or "",
             }, function(value)
+                if value == nil then
+                    open_dependency(manifest, dependency, back)
+                    return
+                end
                 value = non_empty(value)
                 vcpkg.set_constraint(manifest, dependency.name, {
                     platform = value or vcpkg.CLEAR,
                 })
                 save(manifest)
-                open_dependency(manifest, dependency)
+                open_dependency(manifest, dependency, back)
             end)
         end,
     }
@@ -776,7 +817,7 @@ local function dependency_items(manifest, dependency)
         run = function()
             vim.fn.setreg([[+]], dependency.name)
             menu.notify("copied " .. dependency.name, INFO)
-            open_dependency(manifest, dependency)
+            open_dependency(manifest, dependency, back)
         end,
     }
 
@@ -785,25 +826,24 @@ end
 
 ---@param manifest OrchVcpkgManifest
 ---@param dependency? OrchVcpkgDependency
-local function set_version_constraint(manifest, dependency)
+local function open_version_settings(manifest, dependency, back)
     if not dependency then
         menu.notify("put the cursor on a dependency first", INFO)
         return
     end
-    choose_version(dependency.name, {
-        current = dependency.version,
-        on_choose = function(choice)
-            vcpkg.set_constraint(manifest, dependency.name, { version = choice.version })
-            save(manifest)
-            open_dependency(manifest, dependency)
-        end,
-        on_close = function()
-            open_dependencies(manifest)
-        end,
+    local function reopen()
+        open_dependency(manifest, dependency, back)
+    end
+    open_screen({
+        title = "vcpkg — " .. dependency.name .. " · version settings",
+        items = dependency_version_items(manifest, dependency, reopen),
+        footer = "<CR> select · <Esc> back",
+        on_close = reopen,
     })
 end
 
-open_dependency = function(manifest, dependency)
+open_dependency = function(manifest, dependency, back)
+    dependency = dependency and dependency_record(manifest, dependency.name)
     if not dependency then
         open_dependencies(manifest)
         return
@@ -811,7 +851,7 @@ open_dependency = function(manifest, dependency)
 
     open_screen({
         title = ("vcpkg — %s"):format(dependency.name),
-        items = dependency_items(manifest, dependency),
+        items = dependency_items(manifest, dependency, back),
         footer = "f features · v versions · d remove · o open · ? keys · <Esc> back",
         keymaps = {
             [DELETE] = function()
@@ -821,16 +861,16 @@ open_dependency = function(manifest, dependency)
                 open_raw(manifest)
             end,
             [FEATURES] = function()
-                edit_features(manifest, dependency)
+                edit_features(manifest, dependency, back)
             end,
             [VERSIONS] = function()
-                set_version_constraint(manifest, dependency)
+                open_version_settings(manifest, dependency, back)
             end,
             [KEYS] = function()
                 open_help(manifest)
             end,
         },
-        on_close = function()
+        on_close = back or function()
             open_dependencies(manifest)
         end,
     })
@@ -843,7 +883,7 @@ end
 ---@param manifest OrchVcpkgManifest
 ---@param name string
 ---@return OrchVcpkgDependency?
-local function dependency_record(manifest, name)
+dependency_record = function(manifest, name)
     for _, dependency in ipairs(vcpkg.dependencies(manifest)) do
         if dependency.name == name then
             return dependency
@@ -879,18 +919,17 @@ local function override_items(manifest)
                     open_dependency(manifest, record)
                     return
                 end
-                menu.input({
-                    title = "vcpkg — " .. override.name,
-                    prompt = "pinned version",
-                    default = override.version,
-                }, function(value)
-                    value = non_empty(value)
-                    if value then
-                        vcpkg.set_override(manifest, override.name, value)
-                        save(manifest)
-                    end
-                    open_overrides(manifest)
-                end)
+                choose_version(override.name, {
+                    current = vcpkg.override_label(manifest, override.name),
+                    mode = "exact pin",
+                    on_choose = function(choice)
+                        set_version(manifest, override.name, choice, true)
+                        open_overrides(manifest)
+                    end,
+                    on_close = function()
+                        open_overrides(manifest)
+                    end,
+                })
             end,
         }
     end
@@ -935,15 +974,10 @@ local function override_items(manifest)
                 end,
                 on_choice = function(item)
                     choose_version(item.dependency.name, {
-                        current = vcpkg.override_version(manifest, item.dependency.name),
+                        current = vcpkg.override_label(manifest, item.dependency.name),
+                        mode = "exact pin",
                         on_choose = function(choice)
-                            vcpkg.set_override(
-                                manifest,
-                                item.dependency.name,
-                                choice.version,
-                                choice.port_version
-                            )
-                            save(manifest)
+                            set_version(manifest, item.dependency.name, choice, true)
                             open_overrides(manifest)
                         end,
                         on_close = function()
@@ -1211,60 +1245,121 @@ local function find_dependency(manifest)
     })
 end
 
---- Searches the port catalogue and opens the chosen port for editing/adding.
----@param manifest OrchVcpkgManifest
-local function add_dependency_prompt(manifest)
-    if vcpkg.root() == nil then
-        menu.notify("VCPKG_ROOT/ports not found — type the port name instead", WARN)
+--- Browses available ports and opens the corresponding add or edit screen.
+browse_catalogue = function(manifest, back, query, initial_index)
+    back = back or function()
+        open_main(manifest)
+    end
+
+    local function manual_port(default, return_to_results)
         menu.input({
             title = "vcpkg — add dependency",
             prompt = "port name",
+            default = default or "",
         }, function(name)
             name = non_empty(name)
-            if not name then
-                open_main(manifest)
+            if not name or not name:match("^[a-z0-9][a-z0-9%-]*$") then
+                if name then
+                    menu.notify("use a vcpkg port name such as libcurl or boost-filesystem", WARN)
+                end
+                return_to_results()
                 return
             end
-            open_port(manifest, name)
+            local record = dependency_record(manifest, name)
+            if record then
+                open_dependency(manifest, record, return_to_results)
+            else
+                open_port(manifest, name, return_to_results)
+            end
         end)
-        return
     end
 
+    local index = vcpkg.index()
     local existing = {}
+    local extras = {}
     for _, dependency in ipairs(vcpkg.dependencies(manifest)) do
-        existing[dependency.name] = true
+        existing[dependency.name] = dependency
+        if not index[dependency.name] then
+            local info = vcpkg.describe(dependency.name)
+            extras[#extras + 1] = {
+                name = dependency.name,
+                description = info and info.description or "",
+            }
+        end
     end
-
-    -- Read the catalogue once here, so typing in the finder stays instant.
-    local index, total = vcpkg.index()
-    if total == 0 or next(index) == nil then
-        menu.notify("the vcpkg catalogue is empty — add ports by hand", WARN)
-        return
-    end
-    menu.notify(("catalogue: %d ports — search by name or description"):format(total), INFO)
-
+    local installed = vcpkg.installed()
     local finder = require("orchlaunch.ui.finder")
     finder.open({
-        title = "vcpkg — add port",
-        source = function(query)
-            local results, matched = vcpkg.search(query)
-            local items = {}
-            for _, result in ipairs(results) do
-                if not existing[result.name] then
-                    items[#items + 1] = result
+        title = "vcpkg — package browser",
+        query = query,
+        initial_index = initial_index,
+        footer = "<CR> open · ↑/↓ move · PgUp/PgDn scroll · <C-u> clear · <Esc> back",
+        source = function(needle)
+            local results = vcpkg.search(needle, math.huge)
+            for _, item in ipairs(extras) do
+                local _, matched = vcpkg.score(needle, item.name, item.description)
+                if vim.trim(needle) == "" or matched > 0 then
+                    results[#results + 1] = item
                 end
             end
-            return items, matched
+
+            if #results == 0 then
+                local hint = next(index) == nil and "catalogue unavailable · check VCPKG_ROOT"
+                    or "no matching packages · enter a port name manually"
+                return { { name = "Enter port name…", description = hint, manual = true } }
+            end
+            return results
         end,
         format = function(item)
-            return item.name, item.description
+            local state = existing[item.name] and " · manifest" or ""
+            return item.name .. state, item.description
         end,
-        on_choice = function(item)
-            open_port(manifest, item.name)
+        preview = function(item, width)
+            if item.manual then
+                return { item.description }
+            end
+            local dependency = existing[item.name]
+            local pin = vcpkg.override_label(manifest, item.name)
+            local status = {
+                item.version and ("Checkout " .. item.version) or "No checkout version",
+                installed[item.name] and ("installed " .. installed[item.name]) or "not installed",
+                pin and ("pinned " .. pin)
+                    or (dependency and dependency.version and ("minimum " .. dependency.version))
+                    or (dependency and "in manifest" or "available to add"),
+            }
+            local lines = { table.concat(status, " · ") }
+            local description = ""
+            for word in item.description:gmatch("%S+") do
+                local next_line = description == "" and word or (description .. " " .. word)
+                if description ~= "" and vim.fn.strdisplaywidth(next_line) > width then
+                    lines[#lines + 1] = description
+                    if #lines == 3 then
+                        lines[3] = lines[3] .. "…"
+                        return lines
+                    end
+                    description = word
+                else
+                    description = next_line
+                end
+            end
+            if description ~= "" then
+                lines[#lines + 1] = description
+            end
+            return lines
         end,
-        on_close = function()
-            open_main(manifest)
+        on_choice = function(item, needle, position)
+            local return_to_results = function()
+                browse_catalogue(manifest, back, needle, position)
+            end
+            if item.manual then
+                manual_port(needle:match("^[a-z0-9%-]+$") and needle or nil, return_to_results)
+            elseif existing[item.name] then
+                open_dependency(manifest, existing[item.name], return_to_results)
+            else
+                open_port(manifest, item.name, return_to_results)
+            end
         end,
+        on_close = back,
     })
 end
 
@@ -1272,10 +1367,12 @@ open_dependencies = function(manifest)
     open_screen({
         title = "vcpkg — dependencies",
         items = dependency_list_items(manifest),
-        footer = "<CR> edit · / find · a add · f features · v versions · d remove · ? keys",
+        footer = "<CR> edit · / find · a browse · f features · v versions · d remove · ? keys",
         keymaps = {
             [ADD] = function()
-                add_dependency_prompt(manifest)
+                browse_catalogue(manifest, function()
+                    open_dependencies(manifest)
+                end)
             end,
             [DELETE] = function(item)
                 remove_dependency(manifest, item and item.dependency)
@@ -1295,7 +1392,7 @@ open_dependencies = function(manifest)
                 end
             end,
             [VERSIONS] = function(item)
-                set_version_constraint(manifest, item and item.dependency)
+                open_version_settings(manifest, item and item.dependency)
             end,
             [KEYS] = function()
                 open_help(manifest)
@@ -1314,10 +1411,10 @@ end
 --- The key list, with what each key does.
 local KEY_HELP = {
     { "<CR>", "open the highlighted entry" },
-    { "a", "add a port — searches the catalogue by name AND description" },
+    { "a", "browse packages by name and description" },
     { "/", "search the entries on this screen" },
     { "f", "pick the features of the highlighted dependency" },
-    { "v", "pick a version for the highlighted dependency (versions database)" },
+    { "v", "manage the minimum version or exact pin of the highlighted dependency" },
     { "d", "remove the highlighted dependency (or unpin an override)" },
     { "o", "open vcpkg.json as a buffer" },
     { "x", "configure CMake — the vcpkg toolchain installs the manifest" },
@@ -1389,10 +1486,10 @@ local function main_items(manifest)
             end,
         },
         {
-            label = "Add dependency…",
-            hint = "search the vcpkg catalogue: name and description",
+            label = "Browse packages…",
+            hint = "search by name or description · add or manage a package",
             run = function()
-                add_dependency_prompt(manifest)
+                browse_catalogue(manifest)
             end,
         },
         {
@@ -1444,14 +1541,13 @@ local function main_items(manifest)
 end
 
 open_main = function(manifest)
-    staged_manifest = nil
     open_screen({
         title = "vcpkg manifest",
         items = main_items(manifest),
-        footer = "<CR> select · a add · / find · o open · x configure · ? keys · q close",
+        footer = "<CR> select · a browse · / find · o open · x configure · ? keys · q close",
         keymaps = {
             [ADD] = function()
-                add_dependency_prompt(manifest)
+                browse_catalogue(manifest)
             end,
             [FIND] = function()
                 find_dependency(manifest)
@@ -1490,6 +1586,7 @@ M.screens = {
 --- Opens the manifest screen; offers to create `vcpkg.json` when it is missing.
 ---@return any? handle nui menu handle (nil with the picker fallback)
 function M.open()
+    vcpkg.reset_catalogue()
     local manifest, err = vcpkg.load()
     if not manifest then
         menu.notify(tostring(err), ERROR)

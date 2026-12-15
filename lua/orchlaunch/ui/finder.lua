@@ -84,8 +84,18 @@ local function title_text(base, shown, total, query)
 end
 
 --- Opens the searchable list.
----
----@param opts { title: string, source: fun(query: string): any[], integer?, format: fun(item: any): string, string?, on_choice: fun(item: any), on_close?: fun() }
+---@class OrchFinderOptions
+---@field title string
+---@field source fun(query: string): any[], integer?
+---@field format fun(item: any): string, string?
+---@field preview? fun(item: any, width: integer): string[]
+---@field query? string
+---@field initial_index? integer
+---@field footer? string
+---@field on_choice fun(item: any, query: string, index: integer)
+---@field on_close? fun()
+
+---@param opts OrchFinderOptions
 ---@return { close: fun() }? handle
 function M.open(opts)
     opts = opts or {}
@@ -96,7 +106,10 @@ function M.open(opts)
         return tostring(item), ""
     end
 
-    local width = math.min(MAX_WIDTH, math.max(MIN_WIDTH, vim.o.columns - 12))
+    local width = math.max(1, math.min(MAX_WIDTH, math.max(MIN_WIDTH, vim.o.columns - 12), vim.o.columns - 2))
+    local preview_rows = opts.preview and 4 or 0
+    local max_rows = math.max(1, math.min(MAX_HEIGHT, vim.o.lines - preview_rows - 6))
+    local max_height = max_rows + preview_rows + 2
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].swapfile = false
@@ -105,10 +118,10 @@ function M.open(opts)
 
     local win = vim.api.nvim_open_win(buf, true, {
         relative = "editor",
-        row = math.max(1, math.floor((vim.o.lines - MAX_HEIGHT) / 3)),
+        row = math.max(0, math.floor((vim.o.lines - max_height - 2) / 2)),
         col = math.max(0, math.floor((vim.o.columns - width) / 2)),
         width = width,
-        height = 6,
+        height = 1,
         style = "minimal",
         border = "rounded",
         title = title_text(opts.title or "Search", nil, nil, nil),
@@ -142,9 +155,9 @@ function M.open(opts)
 
     local function choose()
         local item = state.items[state.index]
-        close()
         if item ~= nil and opts.on_choice then
-            opts.on_choice(item)
+            close()
+            opts.on_choice(item, state.query, state.index)
         end
     end
 
@@ -163,59 +176,66 @@ function M.open(opts)
         state.rendering = true
 
         local query = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-        local items, total = source(query)
-        items = type(items) == "table" and items or {}
-        state.items = items
-        if state.index > #items then
-            state.index = math.max(#items, 1)
+        if query ~= state.query then
+            local items, total = source(query)
+            state.items = type(items) == "table" and items or {}
+            state.total = total
+            state.index = state.query == nil and (opts.initial_index or 1) or 1
+            state.index = math.max(1, math.min(state.index, #state.items))
+            state.query = query
         end
 
+        local items = state.items
         local inner = vim.api.nvim_win_get_width(win)
+        local first = math.max(1, math.min(state.index - math.floor(max_rows / 2), #items - max_rows + 1))
         local rows = {}
-        for _, item in ipairs(items) do
-            local left, right = format(item)
+        for index = first, math.min(first + max_rows - 1, #items) do
+            local left, right = format(items[index])
             rows[#rows + 1] = M.format_row(left, right, inner)
         end
         if #rows == 0 then
             rows[1] = "  (no matches)"
         end
 
-        vim.bo[buf].modifiable = true
         vim.api.nvim_buf_set_lines(buf, 1, -1, false, rows)
 
         vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1)
         if #items > 0 then
-            pcall(vim.api.nvim_buf_set_extmark, buf, namespace, state.index, 0, {
-                end_row = state.index + 1,
-                end_col = 0,
-                hl_group = SELECTION_GROUP,
-                hl_eol = true,
+            vim.api.nvim_buf_set_extmark(buf, namespace, state.index - first + 1, 0, {
+                line_hl_group = SELECTION_GROUP,
             })
         end
 
-        local height = math.min(MAX_HEIGHT + 1, math.max(5, #rows + 3))
-        pcall(vim.api.nvim_win_set_config, win, { height = height })
-        pcall(vim.api.nvim_win_set_config, win, {
-            title = title_text(opts.title or "Search", #items, total, query),
+        local footer = {}
+        local item = items[state.index]
+        if opts.preview and item then
+            footer[1] = { { "" } }
+            for index, line in ipairs(opts.preview(item, inner)) do
+                if index >= preview_rows then
+                    break
+                end
+                footer[#footer + 1] = { { truncate(line, inner), "OrchLaunchFinderHint" } }
+            end
+        end
+        local keys = opts.footer or "<CR> accept · <C-n>/<C-p> move · <C-u> clear · <Esc> back"
+        footer[#footer + 1] = { { truncate(keys, inner), "OrchLaunchFinderHint" } }
+
+        local position = #items > 0 and ("%d–%d of %d"):format(first, first + #rows - 1, #items) or "0"
+        if state.total and state.total > #items then
+            position = position .. (" (%d matches)"):format(state.total)
+        end
+        vim.api.nvim_win_set_config(win, {
+            height = 1 + #rows + #footer,
+            title = truncate((" %s · %s "):format(opts.title or "Search", position), inner),
             title_pos = "center",
         })
 
-        -- Chrome: a prompt marker on the query line and the keys under the list.
         vim.api.nvim_buf_clear_namespace(buf, chrome, 0, -1)
-        pcall(vim.api.nvim_buf_set_extmark, buf, chrome, 0, 0, {
+        vim.api.nvim_buf_set_extmark(buf, chrome, 0, 0, {
             virt_text = { { "❯ ", "OrchLaunchFinderPrompt" } },
             virt_text_pos = "inline",
         })
-        pcall(vim.api.nvim_buf_set_extmark, buf, chrome, #rows, 0, {
-            virt_lines = {
-                {
-                    {
-                        "<CR> accept · <C-n>/<C-p> move · <C-u> clear · <Esc> cancel",
-                        "OrchLaunchFinderHint",
-                    },
-                },
-            },
-        })
+        vim.api.nvim_buf_set_extmark(buf, chrome, #rows, 0, { virt_lines = footer })
 
         state.rendering = false
     end
@@ -233,6 +253,12 @@ function M.open(opts)
     end
 
     map({ "i", "n" }, "<CR>", choose)
+    map({ "i", "n" }, "<PageDown>", function()
+        move(max_rows)
+    end)
+    map({ "i", "n" }, "<PageUp>", function()
+        move(-max_rows)
+    end)
     map({ "i", "n" }, "<C-n>", function()
         move(1)
     end)
@@ -279,12 +305,14 @@ function M.open(opts)
             if state.rendering then
                 return
             end
-            state.index = 1
-            render()
+            local query = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+            if query ~= state.query then
+                render()
+            end
         end,
     })
 
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "" })
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { opts.query or "" })
     render()
     vim.api.nvim_set_current_win(win)
     pcall(vim.api.nvim_win_set_cursor, win, { 1, 0 })
