@@ -123,16 +123,26 @@ local function resolve_name(arg)
 end
 
 local function register_dependencies()
-    if require("orchlaunch.options").get().vcpkg then
-        vim.api.nvim_create_user_command("OrchLaunchVcpkg", function()
-            require("orchlaunch.dependencies").open("vcpkg")
-        end, { desc = "Open the vcpkg dependency workspace" })
-    elseif vim.fn.exists(":OrchLaunchVcpkg") == 2 then
-        vim.api.nvim_del_user_command("OrchLaunchVcpkg")
-        local dependencies = package.loaded["orchlaunch.dependencies"]
-        if dependencies then
-            dependencies.close("vcpkg")
+    local options = require("orchlaunch.options").get()
+    local backends = { { "conan", "OrchLaunchConan", "Conan" }, { "vcpkg", "OrchLaunchVcpkg", "vcpkg" } }
+    for _, backend in ipairs(backends) do
+        local manager, command, label = unpack(backend)
+        if options[manager] then
+            vim.api.nvim_create_user_command(command, function()
+                require("orchlaunch.dependencies").open(manager)
+            end, { desc = "Open the " .. label .. " dependency workspace" })
+        elseif vim.fn.exists(":" .. command) == 2 then
+            vim.api.nvim_del_user_command(command)
+            local dependencies = package.loaded["orchlaunch.dependencies"]
+            if dependencies then dependencies.close(manager) end
         end
+    end
+    if options.conan or options.vcpkg then
+        vim.api.nvim_create_user_command("OrchLaunchDependencies", function()
+            require("orchlaunch.dependencies").open()
+        end, { desc = "Open the primary dependency workspace" })
+    elseif vim.fn.exists(":OrchLaunchDependencies") == 2 then
+        vim.api.nvim_del_user_command("OrchLaunchDependencies")
     end
 end
 

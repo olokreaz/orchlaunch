@@ -19,7 +19,7 @@ local states = {
 local function package_state(row)
     if row.broken then return states.broken end
     if row.pending then return states.pending end
-    if row.upgrade then return states.outdated end
+    if row.upgrade and row.outdated ~= false then return states.outdated end
     return row.installed and states.installed or states.available
 end
 
@@ -83,13 +83,14 @@ local function graph_rows(model, row, width, add)
         end
     end
     table.sort(roots)
+    local context = model.backend.graph_context and model.backend:graph_context() or model.backend:context_label()
     local function branch(key, trail, depth, ancestors)
         local node = model.graph[key]
         local expanded = model.expanded[trail]
         local has_children = node and #node.children > 0 and not ancestors[key]
         local icon = has_children and (expanded and " " or " ") or "· "
         local label = node and (node.name .. (node.version and (" " .. node.version) or "")) or key
-        if node and node.variant and (depth == 0 or node.variant ~= model.backend:context_label()) then
+        if node and node.variant and (depth == 0 or node.variant ~= context) then
             label = label .. " · " .. node.variant
         end
         local indent = string.rep(" ", math.min(depth * 2, math.floor(width / 3)))
@@ -156,6 +157,12 @@ function M.open(model, on_close)
         for _, pane in pairs(panes) do pane:close() end
         if api.nvim_win_is_valid(original_win) then api.nvim_set_current_win(original_win) end
         on_close()
+    end
+
+    local function leave()
+        if model.job or #model.changes > 0 then return false end
+        close()
+        return true
     end
 
     local function ask_close()
@@ -230,6 +237,7 @@ function M.open(model, on_close)
                     item.set(choice.value)
                     model.row_cache, model.graph = nil, nil
                     model.expanded = {}
+                    if item.reload then model:load(true, redraw) end
                     redraw()
                 end
             end)
@@ -239,7 +247,7 @@ function M.open(model, on_close)
                 local ok, err = item.input(value)
                 if ok then
                     model.graph, model.row_cache = nil, nil
-                    model:load(false, redraw)
+                    if item.reload ~= false then model:load(false, redraw) end
                 else
                     model.error = err
                 end
@@ -249,16 +257,25 @@ function M.open(model, on_close)
             local change, err = item.action()
             if change then update({ change }) else model.error = err; redraw() end
         elseif item.operation then
-            run(item.operation)
+            if item.prompt then
+                input(item.prompt, nil, function(value)
+                    local context, err = item.context(value)
+                    if context then run(item.operation, context) else model.error = err; redraw() end
+                end)
+            else
+                run(item.operation, item.context)
+            end
         elseif item.file then
             edit_file(item.file)
         end
     end
 
-    run = function(operation)
+    run = function(operation, context)
         if model.job then return end
-        if operation ~= "update_checkout" and (not model.original or not model.original.exists) then return end
-        if not backend:argv(operation) then return end
+        local requires_manifest = backend.requires_manifest and backend:requires_manifest(operation)
+            or operation == "install" or operation == "graph"
+        if requires_manifest and (not model.original or not model.original.exists) then return end
+        if not backend:argv(operation, context) then return end
         if operation == "install" and #model.changes > 0 then
             detail_mode = "review"
             model.error = "Apply the manifest with w before installing."
@@ -269,8 +286,9 @@ function M.open(model, on_close)
                 end
                 redraw()
             end
-        end) then
-            detail_mode = operation == "graph" and "tree" or "log"
+        end, context) then
+            if operation == "graph" then detail_mode = "tree"
+            elseif operation ~= "inspect" then detail_mode = "log" end
         end
         detail_selection = 0
         focus("details")
@@ -314,6 +332,10 @@ function M.open(model, on_close)
     end
 
     local function create_manifest(packages_to_import)
+        if backend.create_label then
+            update({ { kind = "create" } })
+            return
+        end
         input("Project name", vim.fs.basename(backend.directory):lower():gsub("[^a-z0-9%-]", "-"), function(name)
             if name ~= "" then update({ { kind = "create", name = name, dependencies = packages_to_import } }) end
         end)
@@ -370,7 +392,7 @@ function M.open(model, on_close)
             if #model.changes == 0 then
                 add("Manifest is up to date", "Muted")
             else
-                local notice = backend.review_notice and backend:review_notice(model.original)
+                local notice = backend.review_notice and backend:review_notice(model.original, model.draft)
                 if notice then text(notice, "Outdated") end
                 for _, diff in ipairs(vim.split(backend:preview(model.original, model.draft), "\n", { plain = true })) do
                     local first = diff:sub(1, 1)
@@ -408,32 +430,41 @@ function M.open(model, on_close)
         elseif detail_mode == "versions" and row then
             local details = backend:details(model.draft, row)
             add(row.name, "Title")
+            local active_mode = details.version_modes[1]
             for _, mode in ipairs(details.version_modes) do
+                if mode.key == version_mode then active_mode = mode end
                 add((version_mode == mode.key and "● " or "○ ") .. mode.label, "Available",
                     function() version_mode = mode.key end)
             end
-            add("Use registry resolution", "Muted", function()
-                update({ { kind = "version", row = row, mode = "default" } })
-            end)
+            if details.version_reset then
+                add("Use registry resolution", "Muted", function()
+                    update({ { kind = "version", row = row, mode = "default" } })
+                end)
+            end
             add("Enter version manually…", "Available", function()
-                input("Version (revision suffix optional)", nil, function(value)
+                input(active_mode.prompt or "Version (revision suffix optional)", active_mode.value, function(value)
                     if value ~= "" then update({ { kind = "version", row = row, mode = version_mode, value = value } }) end
                 end)
             end)
-            heading("Registry versions")
-            for _, version in ipairs(details.versions) do
-                if not version.modes or version.modes[version_mode] then
-                    local label = version.scheme and (version.label .. "  ·  " .. version.scheme) or version.label
-                    add(label, "Version", function()
-                        update({ { kind = "version", row = row, mode = version_mode, value = version.label } })
-                    end)
+            if active_mode.list ~= false then
+                heading("Available versions")
+                for _, version in ipairs(details.versions) do
+                    if not version.modes or version.modes[version_mode] then
+                        local label = version.scheme and (version.label .. "  ·  " .. version.scheme) or version.label
+                        add(label, "Version", function()
+                            update({ { kind = "version", row = row, mode = version_mode, value = version.label } })
+                        end)
+                    end
                 end
+                if #details.versions == 0 then add("Use manual entry for this source", "Muted") end
             end
-            if #details.versions == 0 then add("Use manual entry for this registry", "Muted") end
         elseif detail_mode == "features" and row then
             local details = backend:details(model.draft, row)
             add(row.name, "Title")
-            heading("FEATURES")
+            if details.default_features or #(details.features or {}) > 0 then heading("FEATURES") end
+            if details.inspect then
+                add("Query recipe options…", "Available", function() run(details.inspect.operation, details.inspect) end)
+            end
             if details.default_features then
                 details.default_features.label = "Default features"
                 toggle(details.default_features)
@@ -459,11 +490,25 @@ function M.open(model, on_close)
                         input(option.label, option.value, function(value) update({ option.input(value) }) end)
                     end)
                 end
+                if option.reset then
+                    add("  Reset " .. option.label, "Muted", function() update({ option.reset }) end)
+                end
+            end
+            if details.manual_option then
+                add("Set option by name…", "Available", function()
+                    input("Option name", nil, function(name)
+                        if name == "" then return end
+                        input("Option value", nil, function(value)
+                            if value ~= "" then update({ details.manual_option(name, value) }) end
+                        end)
+                    end)
+                end)
             end
         elseif not packages() then
             if row then
                 add(row.label, "Title")
-                text(row.value or row.description, "Text")
+                text(row.value, "Text")
+                text(row.description, "Muted")
                 if row.choices or row.file or row.action or row.input or row.operation then
                     add("")
                     add(row.choices and "Select…" or row.file and "Open file…" or "Stage change…", "Available",
@@ -490,11 +535,15 @@ function M.open(model, on_close)
                     add("Choose version…  [v]", "Available", function() version_picker(row) end)
                 elseif not row.direct then
                     add("Stage addition  [a]", "Available", function()
-                        update({ { kind = "add", name = row.name } })
+                        update(backend:batch("add", { row }))
                     end)
+                    for _, action in ipairs(details.add_contexts or {}) do
+                        add(action.label, "Available", function() update({ action.change }) end)
+                    end
                 end
                 if row.upgrade then
-                    add("Stage update to " .. row.latest .. "  [u]", "Outdated", function() update({ row.upgrade }) end)
+                    add((details.update_label or ("Stage update to " .. row.latest)) .. "  [u]", "Outdated",
+                        function() update({ row.upgrade }) end)
                 end
             end
             if details.license or details.homepage or details.supports then
@@ -503,6 +552,10 @@ function M.open(model, on_close)
                 if details.homepage then text(details.homepage, "Muted") end
                 if details.supports then text("Supports  " .. details.supports, "Muted") end
             end
+            if not row.direct and details.inspect then
+                heading("RECIPE")
+                add("Inspect recipe…", "Available", function() run(details.inspect.operation, details.inspect) end)
+            end
             if row.direct and not row.removed then
                 heading("PACKAGE OPTIONS")
                 local enabled = {}
@@ -510,7 +563,7 @@ function M.open(model, on_close)
                     if feature.checked then enabled[#enabled + 1] = feature.label end
                 end
                 if #enabled > 0 then text(table.concat(enabled, ", "), "Installed") end
-                if details.default_features or #(details.features or {}) > 0 or #(details.options or {}) > 0 then
+                if details.default_features or #(details.features or {}) > 0 or #(details.options or {}) > 0 or details.manual_option then
                     add("Features and options…  [f]", "Available", function() show("features") end)
                 end
                 heading("MANIFEST")
@@ -523,7 +576,7 @@ function M.open(model, on_close)
             end
         elseif model.draft and not model.original.exists then
             text("Create a manifest or stage packages from the catalogue.", "Muted")
-            add("Create manifest…", "Available", create_manifest)
+            add(backend.create_label or "Create manifest…", "Available", create_manifest)
             local imported = backend.importable and backend:importable()
             if imported and next(imported) then
                 add(backend.import_label or "Import installed packages…", "Available", show_import)
@@ -604,7 +657,7 @@ function M.open(model, on_close)
                     span(widget.pad(name, name_width), index == model.selection and "Title" or "Text"),
                     span(show_requested and widget.pad(row.requested or "—", version_width) or "", "Version"),
                     span(widget.pad(row.installed or "—", version_width), row.installed and "Installed" or "Muted"),
-                    span(show_catalogue and (row.latest or "—") or "", row.upgrade and "Outdated" or "Version"),
+                    span(show_catalogue and (row.latest or "—") or "", row.upgrade and row.outdated ~= false and "Outdated" or "Version"),
                 }
             else
                 drawn[#drawn + 1] = {
@@ -626,14 +679,17 @@ function M.open(model, on_close)
 
     local function render_footer(row)
         local error_message = model.error
-        local state_role = error_message and "Broken" or model.job and "Progress" or #model.changes > 0 and "Pending" or "Installed"
+        local warning = (model.section == "catalogue" or not backend:argv("graph")) and model.catalogue_warning
+        local state_role = error_message and "Broken" or model.job and "Progress" or #model.changes > 0 and "Pending" or warning and "Outdated" or "Installed"
         local status = error_message and ("󰅙  " .. error_message)
             or model.job and ("󰑮  " .. (model.progress or ({
                 install = "Installing dependencies…", graph = "Resolving dependency graph…",
-                update_checkout = "Updating checkout…",
+                update_checkout = "Updating checkout…", inspect = "Reading recipe metadata…",
             })[model.operation] or "Running…"))
             or #model.changes > 0 and ("󰏫  %d staged · %s"):format(#model.changes,
                 detail_mode == "review" and "w apply · x discard" or "p review")
+            or warning and ("󰀪  " .. warning)
+            or backend.activity and backend:activity()
             or model.last_result == "installed" and "󰄬  Installation finished"
             or model.last_result == "updated" and "󰄬  Checkout updated" or "󰄬  Ready"
         local count = vim.tbl_count(model.marks)
@@ -852,7 +908,7 @@ function M.open(model, on_close)
         end)
         map(buf, "n", "m", function()
             if packages() and model.draft then
-                input("Package name", model.query, function(value)
+                input(backend.add_prompt or "Package name", model.query, function(value)
                     if value ~= "" then update({ { kind = "add", name = value } }) end
                 end)
             end
@@ -914,11 +970,22 @@ function M.open(model, on_close)
             end
         end
     end })
+    backend.changed = redraw
     theme.apply()
     place()
     focus("list")
     model:load(false, redraw)
-    return { close = close, focus = function() focus(model.focus) end }
+    return {
+        close = close,
+        leave = function()
+            if leave() then return true end
+            focus(model.focus)
+            model.error = "Finish or discard pending work before switching package managers."
+            redraw()
+            return false
+        end,
+        focus = function() focus(model.focus) end,
+    }
 end
 
 return M

@@ -77,9 +77,9 @@ and settings controls, a manifest diff and apply operation. The row carries
 an identity, installed and catalogue versions, a requested constraint and an
 optional upgrade operation. Graph nodes use IDs and child IDs. Process
 callbacks report output, progress and completion. A missing executable or
-version capability removes its corresponding action. A Conan adapter can
-represent profiles, remotes, option values and Conan's own version rules
-through the same interface.
+version capability removes its corresponding action. The Conan adapter uses the same contract for profiles, remotes, scoped
+options and native version ranges. Its line-oriented manifest editor is
+independent of the vcpkg JSON editor.
 
 ## Neovim captures
 

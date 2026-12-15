@@ -201,16 +201,15 @@ function M.with_schema_ref(path, data)
     return vim.tbl_extend("force", {}, data, { ["$schema"] = url })
 end
 
---- Writes a Lua table atomically to a JSON file.
+--- Writes text atomically.
 ---
 --- The document is written to a sibling temporary file and renamed over the
 --- destination, so a crash or a full disk cannot truncate the existing file.
 ---@param path string
----@param data table
+---@param text string
 ---@return boolean ok
 ---@return string? error
-function M.save(path, data)
-    data = M.with_schema_ref(path, data)
+function M.save_text(path, text)
     local parent = vim.fs.dirname(path)
     if parent and parent ~= "" and vim.fn.isdirectory(parent) == 0 then
         vim.fn.mkdir(parent, "p")
@@ -225,7 +224,7 @@ function M.save(path, data)
         return false, ("cannot write %s: %s"):format(path, open_err or "unknown error")
     end
 
-    local write_ok, write_err = file:write(M.stringify(data))
+    local write_ok, write_err = file:write(text)
     local flush_ok, flush_err = file:flush()
     local close_ok, close_err = file:close()
     if not (write_ok and flush_ok and close_ok) then
@@ -236,19 +235,16 @@ function M.save(path, data)
 
     local renamed, rename_err = vim.uv.fs_rename(tmp, path)
     if not renamed then
-        -- Windows cannot replace an existing file with rename. The fallback is
-        -- not atomic, but it is still better than leaving the destination
-        -- truncated and is only used on that platform.
-        if os.remove(path) then
-            renamed, rename_err = vim.uv.fs_rename(tmp, path)
-        end
-    end
-    if not renamed then
         os.remove(tmp)
         return false, ("cannot replace %s: %s"):format(path, rename_err or "unknown error")
     end
 
     return true
+end
+
+--- Writes a Lua table atomically to a JSON file.
+function M.save(path, data)
+    return M.save_text(path, M.stringify(M.with_schema_ref(path, data)))
 end
 
 -- ============================================================================

@@ -783,9 +783,36 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
 
 ### Dependency workspace
 
-The `vcpkg` setup option defaults to `false`. Set `vcpkg = true` to register
-`:OrchLaunchVcpkg` and its OrchLaunch menu entry. The backend loads when the
-workspace opens.
+The `conan` setup option defaults to `true`, and `vcpkg` defaults to
+`false`. Each flag enables its own command and menu entry. The backend
+loads when you open its workspace. `:OrchLaunchDependencies` opens Conan
+first when both are enabled.
+
+#### Conan 2
+
+- **Manifest** uses `conanfile.txt`. The workspace can create it with
+  `CMakeDeps` and `CMakeToolchain`, and can edit host, tool and test
+  requirements. Review the diff before applying changes.
+- **Catalogue** merges the Conan cache and configured enabled remotes using
+  `conan list --format=json`. Select a remote or the local cache in Settings.
+  The recipe panel can query metadata and option definitions through Conan
+  itself, with boolean toggles and selections for enumerated values.
+- **Version changes** distinguish fixed references from Conan version ranges.
+  A fixed update stages a new reference in the same user/channel namespace.
+  For a range, the workspace queues the package name for Conan's
+  `--update=<name>` on the next install. Conan handles range evaluation,
+  prereleases, recipe revisions and lockfiles. The workspace skips automatic
+  version edits when `conan.lock` exists.
+- **Profiles** offers separate host and build choices, resolved settings
+  from `conan profile show --format=json`, and session-local host overrides.
+  Settings can add remotes and enable or disable existing remotes.
+- **Installation and graph** use `conan install` and `conan graph info` with
+  JSON output. Progress and errors stream to the log. The graph displays
+  direct edges with expandable transitive nodes. Only a successful project
+  install updates the recorded installed state. The cache's recipe list
+  represents availability.
+
+#### vcpkg
 
 - **Dependencies** shows the direct manifest entries. **Catalogue** searches
   `vcpkg search --x-json` with a local port fallback. Both views show the

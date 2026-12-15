@@ -346,6 +346,7 @@ function M:details(document, row)
         description = port.description or row.description, license = port.license, homepage = port.homepage,
         supports = port.supports, qualifier = row.qualifier, features = features, versions = versions,
         versioning = versioning,
+        version_reset = true,
         version_modes = {
             { key = "minimum", label = "Minimum version" },
             { key = "exact", label = "Exact pin" },

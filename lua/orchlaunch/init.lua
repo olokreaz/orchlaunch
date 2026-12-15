@@ -130,6 +130,7 @@ local function install_autocmds()
 end
 
 ---@class OrchSetupOptions
+---@field conan? boolean Enable the Conan dependency manager (default true).
 ---@field vcpkg? boolean Enable the vcpkg dependency manager.
 ---@field root? string Workspace root to search for `.orch`.
 ---@field silent? boolean Do not warn when no project is found.

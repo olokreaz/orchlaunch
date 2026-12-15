@@ -189,7 +189,11 @@ local function actions()
         { label = "Reload .orch files", run = cmd("OrchLaunchReload") },
         { label = "Preflight check", run = cmd("OrchLaunchCheck") },
     }
-    if require("orchlaunch.options").get().vcpkg then
+    local dependencies = require("orchlaunch.options").get()
+    if dependencies.conan then
+        table.insert(items, #items - 1, { label = "Dependencies (Conan)", run = cmd("OrchLaunchConan") })
+    end
+    if dependencies.vcpkg then
         table.insert(items, #items - 1, { label = "Dependencies (vcpkg)", run = cmd("OrchLaunchVcpkg") })
     end
     return items

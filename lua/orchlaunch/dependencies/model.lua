@@ -26,10 +26,11 @@ function M:load(refresh, redraw)
     self.loading = true
     local revision = (self.load_revision or 0) + 1
     self.load_revision = revision
-    self.backend:catalogue(function(index)
+    self.backend:catalogue(function(index, warning)
         if self.load_revision ~= revision then return end
         self.catalogue = index or {}
         self.loading = false
+        self.catalogue_warning = warning
         self.row_cache = nil
         redraw()
     end, refresh)
@@ -44,10 +45,10 @@ function M:rows()
     local rows = self.backend:rows(self.draft, self.catalogue, self.section, self.query)
     if #self.changes > 0 then
         local changed, removed = self.backend:pending(self.original, self.draft)
-        for _, row in ipairs(rows) do row.pending = changed[row.name] or false end
+        for _, row in ipairs(rows) do row.pending = changed[row.identity or row.name] or false end
         if self.section == "dependencies" and next(removed) then
             for _, row in ipairs(self.backend:rows(self.original, self.catalogue, self.section, self.query)) do
-                if removed[row.name] then
+                if removed[row.identity or row.name] then
                     row.key = "removed:" .. row.key
                     row.pending, row.removed = true, true
                     row.upgrade = nil
@@ -80,10 +81,15 @@ function M:stage(changes)
             return false
         end
     end
+    if vim.deep_equal(self.draft, draft) then
+        self.error = nil
+        return true
+    end
     self.draft = draft
     self.marks = {}
     vim.list_extend(self.changes, changes)
-    if vim.deep_equal(self.original.data, draft.data) then self.changes = {} end
+    local has_intents = self.backend.has_intents and self.backend:has_intents(draft)
+    if vim.deep_equal(self.original.data, draft.data) and not has_intents then self.changes = {} end
     self.row_cache = nil
     self.error = nil
     return true
@@ -119,8 +125,10 @@ function M:append(chunk)
     end
 end
 
-function M:run(operation, redraw)
-    if self.job or (operation ~= "update_checkout" and (not self.original or not self.original.exists)) then return false end
+function M:run(operation, redraw, context)
+    local needs_manifest = self.backend.requires_manifest and self.backend:requires_manifest(operation)
+        or operation == "install" or operation == "graph"
+    if self.job or (needs_manifest and (not self.original or not self.original.exists)) then return false end
     self.operation, self.error, self.progress = operation, nil, nil
     self.log, self.tail = {}, ""
     local output = {}
@@ -156,11 +164,17 @@ function M:run(operation, redraw)
         elseif operation == "update_checkout" then
             self.last_result = "updated"
             self:load(true, redraw)
-        else
+        elseif operation == "inspect" then
+            self.last_result = "inspected"
+        elseif operation == "install" then
             self.last_result = "installed"
+        else
+            self.last_result = "configured"
+            self.graph = nil
+            self:load(true, redraw)
         end
         redraw()
-    end)
+    end, context)
     if not job then
         self.operation = nil
         self.error = err or "Could not start the package manager"

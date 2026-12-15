@@ -23,6 +23,7 @@ local M = {}
 ---   (even headless); `false` captures output with `vim.system` instead.
 
 ---@class OrchOptions
+---@field conan boolean Enable the Conan dependency manager.
 ---@field vcpkg boolean Enable the vcpkg dependency manager.
 ---@field root? string
 ---@field silent? boolean
@@ -38,6 +39,7 @@ local M = {}
 local function defaults()
     return {
         jsonls = true,
+        conan = true,
         vcpkg = false,
         write_schema_ref = false,
         runner = { cmake_terminal = "auto" },
@@ -105,6 +107,7 @@ function M.setup(opts)
     ui.edit.close_on_write = ui.edit.close_on_write ~= false
     ui.virtual_text = ui.virtual_text ~= false
     merged.ui = ui
+    merged.conan = merged.conan == true
     merged.vcpkg = merged.vcpkg == true
     merged.jsonls = merged.jsonls ~= false
     merged.write_schema_ref = merged.write_schema_ref == true

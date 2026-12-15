@@ -1,14 +1,22 @@
 local M = {}
 local opened = {}
-local adapters = { vcpkg = "orchlaunch.dependencies.backends.vcpkg" }
+local adapters = {
+    conan = "orchlaunch.dependencies.backends.conan",
+    vcpkg = "orchlaunch.dependencies.backends.vcpkg",
+}
 
 function M.open(manager)
-    if not require("orchlaunch.options").get()[manager] or not adapters[manager] then
+    local options = require("orchlaunch.options").get()
+    manager = manager or (options.conan and "conan" or "vcpkg")
+    if not options[manager] or not adapters[manager] then
         return nil
     end
     if opened[manager] then
         opened[manager].focus()
         return opened[manager]
+    end
+    for _, workspace in pairs(opened) do
+        if not workspace.leave() then return nil end
     end
     local backend, document, err = require(adapters[manager]).open()
     local session = require("orchlaunch.dependencies.model").new(backend, document, err)

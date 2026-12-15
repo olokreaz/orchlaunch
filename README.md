@@ -317,30 +317,42 @@ or the workspace root.
 
 ### Dependency management
 
-Enable the vcpkg integration before opening `:OrchLaunchVcpkg`.
+Conan 2 is the default dependency manager. Open it with
+`:OrchLaunchDependencies` or `:OrchLaunchConan`. Use a `conan` executable on
+PATH. Enable either backend independently:
 
 ```lua
 require("orchlaunch").setup({
-    vcpkg = true,
+    conan = true,
+    vcpkg = false,
 })
 ```
 
-The workspace starts on **Dependencies**. Use **Catalogue** to discover ports,
-**Profiles** to choose vcpkg triplets and the install tree, and **Settings** to
-inspect the manifest, registry and checkout. Press `1`–`4` to change sections,
-`Tab` to focus the next panel and `/` to search by name or description.
+With `vcpkg = true`, `:OrchLaunchVcpkg` opens the same workspace for
+`vcpkg.json`. Its checkout can come from `VCPKG_ROOT`, PATH or **Settings**.
 
-- `a` and `d` stage additions and removals. Use Space to mark a batch.
-- `f` opens package features and options. `v` sets a minimum version or exact pin.
-- `u` stages a comparable update for the selected dependency. `U` stages all
-  comparable updates from the current catalogue.
+The workspace starts on **Dependencies**. Use **Catalogue** to discover
+packages, **Profiles** to select the package manager's install configuration,
+and **Settings** to inspect its sources. Press `1`–`4` to change sections,
+`Tab` to focus the next panel and `/` to search.
+
+- `a` and `d` stage additions and removals. Space marks a batch.
+- `f` opens package options or features. `v` sets a version or constraint.
+- `u` stages an update for the selected dependency. `U` stages all available
+  updates. Conan re-resolves queued version ranges on the next install in
+  the workspace session.
 - `g` resolves the saved dependency graph. Expand a node with Enter.
-- `p` reviews staged changes. `w` applies the reviewed manifest. `i` runs
-  vcpkg against that manifest and streams the output. `L` opens the activity log.
+- `p` reviews staged changes, `w` applies them, and `i` installs the saved
+  manifest. `L` opens the activity log.
 
-The manifest follows the active CMake profile's source directory. Use
-`VCPKG_ROOT`, a `vcpkg` on PATH, or **Settings** to choose a checkout. The
-workspace uses NUI when available and native Neovim floats otherwise.
+Conan edits `conanfile.txt` and preserves comments, generators and unrelated
+settings. Profiles select the host and build configuration. Settings select
+configured remotes or the local cache and show the output folder, which
+defaults to `build/conan`. A successful install records the project's resolved
+versions for that profile and output folder.
+
+Both backends follow the active CMake profile's source directory when it is
+set. The workspace uses NUI when available and native Neovim floats otherwise.
 [Layout sketch](docs/dependency-workspace.md)
 
 ### Run configurations — `run_configurations.json`
@@ -489,7 +501,9 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
-| `:OrchLaunchVcpkg` | Open the dependency workspace when `vcpkg = true` |
+| `:OrchLaunchDependencies` | Open the primary enabled dependency manager |
+| `:OrchLaunchConan` | Open the Conan 2 workspace |
+| `:OrchLaunchVcpkg` | Open the vcpkg workspace when enabled |
 | `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a profile |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
