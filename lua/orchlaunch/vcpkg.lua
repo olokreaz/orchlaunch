@@ -818,6 +818,84 @@ function M.index()
     return index, total
 end
 
+-- Project configuration and overlay ports can change what vcpkg lists.
+local search_cache = {}
+local SEARCH_CACHE_SECONDS = 300
+
+local function search_executable()
+    local root = M.root() or vim.env.VCPKG_ROOT
+    if root and root ~= "" then
+        local name = vim.fn.has("win32") == 1 and "vcpkg.exe" or "vcpkg"
+        local executable = vim.fs.joinpath(root, name)
+        if vim.fn.executable(executable) == 1 then
+            return vim.fn.fnamemodify(executable, ":p")
+        end
+    end
+    local executable = vim.fn.exepath("vcpkg")
+    return executable ~= "" and executable or nil
+end
+
+local function decode_catalogue(stdout)
+    local ok, decoded = pcall(vim.json.decode, stdout or "")
+    if not ok or type(decoded) ~= "table" then
+        return nil
+    end
+    local index = {}
+    for key, record in pairs(decoded) do
+        if type(key) == "string" and key:match("^[a-z0-9][a-z0-9%-]*$")
+            and type(record) == "table" and record.package_name == key and type(record.version) == "string" then
+            index[key] = {
+                description = manifest_description(record),
+                version = M.version_label(record.version, tonumber(record.port_version)),
+            }
+        end
+    end
+    return next(index) and index or nil
+end
+
+--- Loads the full CLI catalogue without blocking Neovim. Concurrent browsers
+--- for the same project share a request and its name-keyed in-memory index.
+function M.load_search_index(directory, callback, refresh)
+    local executable = search_executable()
+    if not executable then
+        callback(M.index())
+        return
+    end
+    directory = vim.fn.fnamemodify(directory, ":p")
+    local key = table.concat({
+        directory, executable, vim.env.VCPKG_ROOT or "", vim.env.VCPKG_OVERLAY_PORTS or "",
+    }, "\n")
+    local cached = search_cache[key]
+    if cached and cached.callbacks then
+        cached.callbacks[#cached.callbacks + 1] = callback
+        return
+    elseif cached and not refresh and os.time() < cached.expires then
+        callback(cached.index)
+        return
+    end
+
+    local request = { callbacks = { callback } }
+    search_cache[key] = request
+    local function finish(result)
+        local index = result.code == 0 and decode_catalogue(result.stdout) or nil
+        local ttl = index and SEARCH_CACHE_SECONDS or 15
+        index = index or M.index()
+        search_cache[key] = { index = index, expires = os.time() + ttl }
+        for _, done in ipairs(request.callbacks) do
+            done(index)
+        end
+    end
+
+    local ok = pcall(vim.system, { executable, "search", "--x-json" }, {
+        cwd = directory,
+        text = true,
+        timeout = 15000,
+    }, vim.schedule_wrap(finish))
+    if not ok then
+        finish({ code = -1 })
+    end
+end
+
 --- Description/version/homepage of a port, read from its manifest on demand
 --- (or straight from the cached index).
 ---@param name string
@@ -1242,11 +1320,12 @@ end
 --- instead, so a two-word query over a small catalogue is not silent.
 ---@param query string
 ---@param limit? integer default 150
+---@param index? table<string, { description: string, version?: string }>
 ---@return { name: string, description: string, version?: string, score: integer }[] results
 ---@return integer matched total matches before the limit
-function M.search(query, limit)
+function M.search(query, limit, index)
     limit = limit or 150
-    local index = M.index()
+    index = index or M.index()
     local needle = vim.trim((query or ""):lower())
 
     local entries = {}

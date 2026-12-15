@@ -396,8 +396,8 @@ end
 local port_screen = screens.port(manifest, "libcurl")
 h.contains("the port screen names the port", labels(port_screen), "Add libcurl")
 h.contains("it offers the features", labels(port_screen), "Features…")
-h.contains("it offers a version constraint", labels(port_screen), "Add with version>=…")
-h.contains("it offers an exact pin", labels(port_screen), "Add pinned to an exact version…")
+h.contains("it offers a version constraint", labels(port_screen), "Minimum version…")
+h.contains("it offers an exact pin", labels(port_screen), "Exact version…")
 h.contains("it shows the homepage", labels(port_screen), "Open homepage")
 
 local feature_screen = screens.features("libcurl", { ssl = true })
@@ -464,21 +464,25 @@ menu.open = function(opts)
     screen = opts
 end
 
-assert(find_item(screens.port(versions_manifest, "libcurl"), "Add with version>=…")).run()
-dialog.on_choice(dialog.source("8.7.1")[2])
+assert(find_item(screens.port(versions_manifest, "libcurl"), "Minimum version…")).run()
+dialog.on_choice(dialog.source("8.7.1")[1])
+h.eq("picking a version leaves the add draft unsaved", vim.fn.filereadable(versions_manifest.path), 0)
+assert(find_item(screen.items, "Default features")).run()
+assert(find_item(screen.items, "Add libcurl")).run()
 local _, minimum = vcpkg.find(assert(vcpkg.load(versions_manifest.path)), "libcurl")
 h.eq("add with a selected release preserves its revision", minimum and minimum["version>="], "8.7.1#2")
+h.eq("add saves the default feature choice", minimum and minimum["default-features"], false)
 
 local dependency = vcpkg.dependencies(versions_manifest)[1]
 assert(find_item(screens.dependency(versions_manifest, dependency), "Pin exact version (override)…")).run()
-dialog.on_choice(dialog.source("8.7.1")[2])
+dialog.on_choice(dialog.source("8.7.1")[1])
 local pinned_manifest = assert(vcpkg.load(versions_manifest.path))
 h.eq("pin writes the exact selected revision", vcpkg.override_label(pinned_manifest, "libcurl"), "8.7.1#2")
 h.eq("pin removes the previous minimum", vcpkg.dependencies(pinned_manifest)[1].version, nil)
 h.contains("the reopened editor shows the saved pin", screen.items[1].label, "pinned 8.7.1#2")
 
 assert(find_item(screen.items, "Version constraint (version>=)…")).run()
-dialog.on_choice(dialog.source("8.6.0")[2])
+dialog.on_choice(dialog.source("8.6.0")[1])
 local minimum_manifest = assert(vcpkg.load(versions_manifest.path))
 h.eq("switching to a minimum clears the pin", vcpkg.override_label(minimum_manifest, "libcurl"), nil)
 h.eq("switching to a minimum saves the chosen release", vcpkg.dependencies(minimum_manifest)[1].version, "8.6.0")
@@ -490,6 +494,45 @@ dialog.on_choice(results[1], "libcrul", 1)
 screen.on_close()
 h.eq("returning to the browser restores the query", dialog.query, "libcrul")
 finder.open, menu.open = saved_open, saved_menu
+
+-- The CLI catalogue is shared by concurrent lookups, then refreshed explicitly.
+local project = h.tempdir()
+local executable = checkout .. "/vcpkg"
+h.write(executable, [[#!/bin/sh
+[ "$1" = search ] && [ "$2" = --x-json ] || exit 2
+echo call >> calls
+echo '{"sample-port":{"package_name":"sample-port","version":"2.0","port_version":3,"description":["Example audio library","Supports resampling"]}}'
+]])
+vim.fn.setfperm(executable, "rwx------")
+local first_index, second_index
+vcpkg.load_search_index(project, function(index)
+    first_index = index
+end)
+vcpkg.load_search_index(project, function(index)
+    second_index = index
+end)
+h.check("catalogue requests finish asynchronously", vim.wait(2000, function()
+    return first_index ~= nil and second_index ~= nil
+end))
+h.check("concurrent searches receive the same index", first_index == second_index)
+h.eq("the executable only ran once", #vim.fn.readfile(project .. "/calls"), 1)
+local matches = vcpkg.search("audio resamplign", 10, first_index)
+h.eq("the JSON catalogue supports fuzzy multi-line descriptions", matches[1] and matches[1].name, "sample-port")
+h.eq("the JSON catalogue preserves the port revision", matches[1] and matches[1].version, "2.0#3")
+
+local cached_index
+vcpkg.load_search_index(project, function(index)
+    cached_index = index
+end)
+h.check("opening the browser again reuses its cached index", cached_index == first_index)
+local refreshed
+vcpkg.load_search_index(project, function(index)
+    refreshed = index
+end, true)
+h.check("explicit refresh replaces the cached index", vim.wait(2000, function()
+    return refreshed ~= nil and refreshed ~= first_index
+end))
+h.eq("refresh runs the CLI again", #vim.fn.readfile(project .. "/calls"), 2)
 
 vim.env.VCPKG_ROOT = previous_root
 vcpkg.reset_catalogue()

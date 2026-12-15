@@ -65,24 +65,6 @@ function M.format_row(left, right, width)
     return head .. truncate(right, room)
 end
 
----@param base string
----@param shown? integer
----@param total? integer
----@param query? string
----@return string
-local function title_text(base, shown, total, query)
-    local text = (" %s "):format(base)
-    if query ~= nil and query ~= "" then
-        text = text .. "· " .. query .. " "
-    end
-    if total ~= nil and total > 0 then
-        text = text .. ("· %d/%d "):format(shown, total)
-    elseif shown ~= nil then
-        text = text .. ("· %d "):format(shown)
-    end
-    return text
-end
-
 --- Opens the searchable list.
 ---@class OrchFinderOptions
 ---@field title string
@@ -92,11 +74,13 @@ end
 ---@field query? string
 ---@field initial_index? integer
 ---@field footer? string
+---@field empty? fun(): string
+---@field on_refresh? fun()
 ---@field on_choice fun(item: any, query: string, index: integer)
 ---@field on_close? fun()
 
 ---@param opts OrchFinderOptions
----@return { close: fun() }? handle
+---@return { close: fun(), refresh: fun() } handle
 function M.open(opts)
     opts = opts or {}
     local source = opts.source or function()
@@ -124,7 +108,7 @@ function M.open(opts)
         height = 1,
         style = "minimal",
         border = "rounded",
-        title = title_text(opts.title or "Search", nil, nil, nil),
+        title = " " .. (opts.title or "Search") .. " ",
         title_pos = "center",
         zindex = 70,
     })
@@ -143,6 +127,9 @@ function M.open(opts)
             return
         end
         state.closed = true
+        if vim.api.nvim_get_current_win() == win then
+            vim.cmd.stopinsert()
+        end
         if vim.api.nvim_win_is_valid(win) then
             pcall(vim.api.nvim_win_close, win, true)
         end
@@ -169,18 +156,23 @@ function M.open(opts)
         render()
     end
 
-    render = function()
-        if state.rendering or state.closed then
+    render = function(refresh)
+        if state.rendering or state.closed or not vim.api.nvim_win_is_valid(win) then
             return
         end
         state.rendering = true
 
         local query = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-        if query ~= state.query then
+        if refresh or query ~= state.query then
             local items, total = source(query)
+            local keep_initial = (state.query == nil or #state.items == 0) and query == (opts.query or "")
             state.items = type(items) == "table" and items or {}
             state.total = total
-            state.index = state.query == nil and (opts.initial_index or 1) or 1
+            if keep_initial then
+                state.index = opts.initial_index or 1
+            elseif query ~= state.query then
+                state.index = 1
+            end
             state.index = math.max(1, math.min(state.index, #state.items))
             state.query = query
         end
@@ -194,7 +186,7 @@ function M.open(opts)
             rows[#rows + 1] = M.format_row(left, right, inner)
         end
         if #rows == 0 then
-            rows[1] = "  (no matches)"
+            rows[1] = "  " .. (opts.empty and opts.empty() or "(no matches)")
         end
 
         vim.api.nvim_buf_set_lines(buf, 1, -1, false, rows)
@@ -253,6 +245,9 @@ function M.open(opts)
     end
 
     map({ "i", "n" }, "<CR>", choose)
+    if opts.on_refresh then
+        map({ "i", "n" }, "<C-r>", opts.on_refresh)
+    end
     map({ "i", "n" }, "<PageDown>", function()
         move(max_rows)
     end)
@@ -326,7 +321,12 @@ function M.open(opts)
         end
     end)
 
-    return { close = close }
+    return {
+        close = close,
+        refresh = function()
+            render(true)
+        end,
+    }
 end
 
 return M

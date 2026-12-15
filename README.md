@@ -317,7 +317,10 @@ follow it.
 `:OrchLaunchVcpkg` opens the project manifest. Choose **Browse packages…**
 or press `a` to search by package name and description, including fragments
 and common typos. The browser previews versions and descriptions and opens
-existing dependencies for editing. From **Dependencies**, press `v` to choose
+existing dependencies for editing. Choose features and a version in the add
+screen, then press `a` or select **Add** to write the dependency and return to
+the search. The browser caches the results of `vcpkg search --x-json` in memory
+for five minutes. Press `Ctrl-r` to reload it. From **Dependencies**, press `v` to choose
 a minimum version or exact pin, including the port revision. **Configure CMake**
 installs the manifest through the vcpkg toolchain.
 

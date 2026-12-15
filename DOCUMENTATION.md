@@ -787,11 +787,15 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   `Configure CMake (vcpkg install)`, `Open vcpkg.json`, and `Keys & help`.
   Use `a` to browse, `/` to find a manifest dependency, `f` for features,
   `v` for version settings, and `d` to remove a dependency or pin.
-- **Package browser** searches the local checkout and includes the project's
-  dependencies. The preview shows the description, checkout and installed
+- **Package browser** loads `vcpkg search --x-json` asynchronously from the
+  project directory. Its name-keyed index stays in memory for five minutes.
+  Press `Ctrl-r` to reload it. The browser can fall back to local port manifests
+  and includes the project's dependencies. The preview shows the description, checkout and installed
   versions, and the manifest's minimum or pin. Use the arrow keys or
   `<C-n>`/`<C-p>` to move and Page Up/Page Down to scroll. Enter opens the
-  package. Escape from the package returns to the same search. If the catalogue
+  package. Features, default features and the selected version are staged until
+  you press `a` or choose **Add**. Saving or pressing Escape returns to the
+  same search. If the catalogue
   is unavailable or has no matches, the browser offers manual port entry.
 - **Search** matches words across the package name and every line of its
   description. It supports prefixes, name subsequences, and one typo per word

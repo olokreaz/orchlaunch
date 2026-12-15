@@ -42,11 +42,6 @@ local FEATURES = "f"
 local VERSIONS = "v"
 local KEYS = "?"
 
---- Features picked in the add flow, before the dependency exists: the port
---- screen and its feature picker are re-opened, so the choice lives outside the
---- builders. Keyed by port name.
-local staged_features = {}
-
 local open_main, open_dependencies, open_dependency, open_fields, open_help
 local open_overrides, open_port, dependency_record, browse_catalogue
 
@@ -149,6 +144,13 @@ end
 ---@return any? handle
 local function open_screen(opts)
     opts.width = opts.width or 84
+    -- Treat shortcuts like Enter, which unmounts the current nui menu first.
+    for key, action in pairs(opts.keymaps or {}) do
+        opts.keymaps[key] = function(item, popup)
+            popup:unmount()
+            action(item)
+        end
+    end
     return menu.open(opts)
 end
 
@@ -278,10 +280,10 @@ local function choose_version(name, opts)
     end
 
     local finder = require("orchlaunch.ui.finder")
-    local initial_index = 2
-    for index, item in ipairs(items) do
-        if not item.custom and item.label == opts.current then
-            initial_index = index
+    local initial_index = 1
+    for index = 2, #items do
+        if items[index].label == opts.current then
+            initial_index = index - 1
             break
         end
     end
@@ -291,12 +293,14 @@ local function choose_version(name, opts)
         source = function(query)
             local needle = vim.trim(query:lower())
             local out = {}
-            for _, item in ipairs(items) do
-                if item.custom or needle == "" or item.label:lower():find(needle, 1, true) then
+            for index = 2, #items do
+                local item = items[index]
+                if needle == "" or item.label:lower():find(needle, 1, true) then
                     out[#out + 1] = item
                 end
             end
-            return out, #out
+            out[#out + 1] = items[1]
+            return out
         end,
         format = function(item)
             return item.label, item.hint
@@ -486,143 +490,135 @@ end
 -- Adding a port
 -- ============================================================================
 
----@param manifest OrchVcpkgManifest
----@param name string
----@param opts { version?: string, pin?: { version: string, port_version?: integer } }
-local function add_dependency(manifest, name, opts)
-    opts = opts or {}
-    local features = staged_features[name] or {}
-
-    local saved = save_edit(manifest, function(draft)
-        local entry, err = vcpkg.add_dependency(draft, name, {
-            version = opts.version,
-            features = features,
-        })
-        if not entry then
-            return false, err
-        end
-        if opts.pin then
-            return vcpkg.set_override(draft, name, opts.pin.version, opts.pin.port_version)
-        end
-        return true
-    end, opts.version ~= nil or opts.pin ~= nil)
-    if not saved then
-        return false
-    end
-    staged_features[name] = nil
-    open_dependencies(manifest)
-    return true
-end
-
---- Items of the "one port, before adding it" screen.
----@param manifest OrchVcpkgManifest
----@param name string
----@return OrchMenuItem[]
-local function port_items(manifest, name, back)
+--- Items for an uncommitted dependency. The same draft is used when returning
+--- from feature and version pickers.
+local function port_items(manifest, name, back, draft)
+    draft = draft or { features = {} }
     local port = vcpkg.port(name)
-    local staged = staged_features[name]
-    if port and #port.features > 0 and staged == nil then
-        staged = {}
-        staged_features[name] = staged
+    local info = draft.info or port or {}
+    local function reopen()
+        open_port(manifest, name, back, draft)
     end
-    staged = staged or {}
-    local count = #selected_list(name, staged)
-
-    local header_parts = { name }
-    if port and port.version then
-        header_parts[#header_parts + 1] = port.version
-    end
-    if port and port.description ~= "" then
-        header_parts[#header_parts + 1] = shorten(port.description, 70)
-    end
-
-    local items = {
-        { separator = true, label = table.concat(header_parts, " · ") },
-        {
-            label = "Add " .. name,
-            hint = count > 0 and ("with features: " .. table.concat(selected_list(name, staged), ", "))
-                or "plain dependency",
-            run = function()
-                if not add_dependency(manifest, name, {}) then
-                    open_port(manifest, name, back)
-                end
+    local function stage_version(pin)
+        choose_version(name, {
+            current = draft.choice and draft.choice.label or nil,
+            mode = pin and "exact pin" or "minimum version",
+            on_choose = function(choice)
+                draft.choice = choice
+                draft.pin = pin
+                reopen()
             end,
-        },
+            on_close = reopen,
+        })
+    end
+    local function add()
+        local choice = draft.choice
+        local saved = save_edit(manifest, function(updated)
+            local entry, err = vcpkg.add_dependency(updated, name, {
+                version = choice and not draft.pin and choice.label or nil,
+                features = selected_list(name, draft.features),
+                default_features = draft.default_features,
+            })
+            if not entry then
+                return false, err
+            end
+            if choice and draft.pin then
+                return vcpkg.set_override(updated, name, choice.version, choice.port_version)
+            end
+            return true
+        end, choice ~= nil)
+        if saved then
+            if back then
+                back()
+            else
+                open_dependencies(manifest)
+            end
+        else
+            reopen()
+        end
+    end
+
+    local features = selected_list(name, draft.features)
+    local version = draft.choice and ((draft.pin and "exact " or "minimum ") .. draft.choice.label)
+        or "registry default"
+    local items = {
+        { separator = true, label = info.version and (name .. " · " .. info.version) or name },
+    }
+    if info.description and info.description ~= "" then
+        items[#items + 1] = { separator = true, label = info.description }
+    end
+    vim.list_extend(items, {
         {
             label = "Features…",
-            hint = port and #port.features > 0
-                    and (("%d of %d selected"):format(count, #port.features))
-                or "this port declares no named features",
+            hint = #features > 0 and table.concat(features, ", ") or "choose optional features",
             run = function()
-                open_feature_picker(name, staged, {
-                    on_close = function()
-                        open_port(manifest, name, back)
-                    end,
-                })
+                open_feature_picker(name, draft.features, { on_close = reopen })
             end,
         },
         {
-            label = "Add with version>=…",
-            hint = "set a minimum version",
+            label = "Default features",
+            hint = draft.default_features == false and "disabled" or "enabled",
             run = function()
-                choose_version(name, {
-                    mode = "minimum version",
-                    on_choose = function(choice)
-                        if not add_dependency(manifest, name, { version = choice.label }) then
-                            open_port(manifest, name, back)
-                        end
-                    end,
-                    on_close = function()
-                        open_port(manifest, name, back)
-                    end,
-                })
+                if draft.default_features == false then
+                    draft.default_features = nil
+                else
+                    draft.default_features = false
+                end
+                reopen()
             end,
         },
         {
-            label = "Add pinned to an exact version…",
-            hint = "set an exact version including its port revision",
+            label = "Minimum version…",
+            hint = "set version>=",
             run = function()
-                choose_version(name, {
-                    mode = "exact pin",
-                    on_choose = function(choice)
-                        if not add_dependency(manifest, name, { pin = choice }) then
-                            open_port(manifest, name, back)
-                        end
-                    end,
-                    on_close = function()
-                        open_port(manifest, name, back)
-                    end,
-                })
+                stage_version(false)
             end,
         },
-    }
-
+        {
+            label = "Exact version…",
+            hint = "pin through overrides",
+            run = function()
+                stage_version(true)
+            end,
+        },
+    })
+    if draft.choice then
+        items[#items + 1] = {
+            label = "Use registry default",
+            hint = "clear " .. version,
+            run = function()
+                draft.choice = nil
+                reopen()
+            end,
+        }
+    end
     if port and port.homepage then
         items[#items + 1] = {
             label = "Open homepage",
             hint = port.homepage,
             run = function()
                 vim.ui.open(port.homepage)
-                open_port(manifest, name, back)
+                reopen()
             end,
         }
     end
-
+    items[#items + 1] = {
+        label = "Add " .. name,
+        hint = version,
+        run = add,
+    }
     return items
 end
 
-open_port = function(manifest, name, back)
+open_port = function(manifest, name, back, draft)
+    local items = port_items(manifest, name, back, draft)
     open_screen({
-        title = "vcpkg — " .. name,
-        items = port_items(manifest, name, back),
-        footer = "<CR> select · <Esc> back · q close",
-        on_close = function()
-            staged_features[name] = nil
-            if back then
-                back()
-            else
-                open_main(manifest)
-            end
+        title = "vcpkg — Add " .. name,
+        items = items,
+        footer = "a add · <CR> select · <Esc> back",
+        keymaps = { [ADD] = items[#items].run },
+        on_close = back or function()
+            open_main(manifest)
         end,
     })
 end
@@ -1274,31 +1270,48 @@ browse_catalogue = function(manifest, back, query, initial_index)
         end)
     end
 
-    local index = vcpkg.index()
+    local index
+    local handle
     local existing = {}
     local extras = {}
     for _, dependency in ipairs(vcpkg.dependencies(manifest)) do
         existing[dependency.name] = dependency
-        if not index[dependency.name] then
-            local info = vcpkg.describe(dependency.name)
-            extras[#extras + 1] = {
-                name = dependency.name,
-                description = info and info.description or "",
-            }
-        end
+        extras[#extras + 1] = { name = dependency.name, description = "" }
     end
+    local function load(refresh)
+        index = nil
+        if handle then
+            handle.refresh()
+        end
+        vcpkg.load_search_index(vim.fs.dirname(manifest.path), function(loaded)
+            index = loaded
+            if handle then
+                handle.refresh()
+            end
+        end, refresh)
+    end
+    load(false)
     local installed = vcpkg.installed()
     local finder = require("orchlaunch.ui.finder")
-    finder.open({
-        title = "vcpkg — package browser",
+    handle = finder.open({
+        title = "vcpkg — Add packages",
+        empty = function()
+            return "Loading vcpkg catalogue…"
+        end,
+        on_refresh = function()
+            load(true)
+        end,
         query = query,
         initial_index = initial_index,
-        footer = "<CR> open · ↑/↓ move · PgUp/PgDn scroll · <C-u> clear · <Esc> back",
+        footer = "<CR> select · ↑/↓ move · <C-r> refresh · <Esc> back",
         source = function(needle)
-            local results = vcpkg.search(needle, math.huge)
+            if not index then
+                return {}
+            end
+            local results = vcpkg.search(needle, math.huge, index)
             for _, item in ipairs(extras) do
                 local _, matched = vcpkg.score(needle, item.name, item.description)
-                if vim.trim(needle) == "" or matched > 0 then
+                if not index[item.name] and (vim.trim(needle) == "" or matched > 0) then
                     results[#results + 1] = item
                 end
             end
@@ -1312,7 +1325,8 @@ browse_catalogue = function(manifest, back, query, initial_index)
         end,
         format = function(item)
             local state = existing[item.name] and " · manifest" or ""
-            return item.name .. state, item.description
+            local detail = item.version and (item.version .. " · " .. item.description) or item.description
+            return item.name .. state, detail
         end,
         preview = function(item, width)
             if item.manual then
@@ -1321,7 +1335,7 @@ browse_catalogue = function(manifest, back, query, initial_index)
             local dependency = existing[item.name]
             local pin = vcpkg.override_label(manifest, item.name)
             local status = {
-                item.version and ("Checkout " .. item.version) or "No checkout version",
+                item.version and ("Catalogue " .. item.version) or "Version unavailable",
                 installed[item.name] and ("installed " .. installed[item.name]) or "not installed",
                 pin and ("pinned " .. pin)
                     or (dependency and dependency.version and ("minimum " .. dependency.version))
@@ -1356,7 +1370,7 @@ browse_catalogue = function(manifest, back, query, initial_index)
             elseif existing[item.name] then
                 open_dependency(manifest, existing[item.name], return_to_results)
             else
-                open_port(manifest, item.name, return_to_results)
+                open_port(manifest, item.name, return_to_results, { features = {}, info = item })
             end
         end,
         on_close = back,
