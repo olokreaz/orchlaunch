@@ -615,12 +615,13 @@ function M.set_cmake_profile_source(name, source)
     return M.update_cmake_profile(name, profile)
 end
 
----@param name string
+---@param name? string Pass nil to clear the active selection.
 ---@return OrchCMakeProfile
 function M.set_active_cmake_profile(name)
     local doc = M.get().cmake
-    local profile = find_by_name(doc.profiles, name)
-    assert(profile, ("[orchlaunch] CMake profile not found: %s"):format(name))
+    if name ~= nil then
+        assert(find_by_name(doc.profiles, name), ("[orchlaunch] CMake profile not found: %s"):format(name))
+    end
     doc.active = name
     M.get().runtime.presets = nil
     return M.cmake_settings()

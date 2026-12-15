@@ -559,6 +559,38 @@ local linked_args = state.cmake_settings().configure_args
 h.eq("toolchain linking keeps the existing configure flags", linked_args[1], "-DCMAKE_BUILD_TYPE=Debug")
 h.eq("toolchain linking persists the checkout path", linked_args[2],
     "-DCMAKE_TOOLCHAIN_FILE=" .. checkout .. "/scripts/buildsystems/vcpkg.cmake")
+-- Switching from the vcpkg browser reloads the selected profile's manifest.
+local source_a = profile_project .. "/app"
+local source_b = profile_project .. "/tools"
+h.write(source_a .. "/vcpkg.json", '{"dependencies":["zlib"]}')
+h.write(source_b .. "/vcpkg.json", '{"dependencies":["sqlite3"]}')
+state.set_cmake_profile_source("Test", source_a)
+state.add_cmake_profile({ name = "Tools", source_dir = source_b })
+assert(state.save())
+local ui = require("orchlaunch.ui.vcpkg_menu")
+local select = require("orchlaunch.select")
+local original_select = select.select_cmake_profile
+ui.open()
+h.contains("browser title identifies the CMake profile", dialog.status(), "Test")
+h.contains("browser footer identifies the manifest", dialog.footer[1], "/app/vcpkg.json")
+dialog.actions["<C-t>"](dialog.source("zlib")[1])
+select.select_cmake_profile = function(opts)
+    opts.on_cancel()
+end
+dialog.actions["<F6>"](nil, "zlib", 1, function() end)
+h.eq("cancel returns to the same search", dialog.query, "zlib")
+h.contains("cancel keeps the marks for the current manifest", dialog.status(), "1 marked")
+select.select_cmake_profile = function(opts)
+    opts.on_select(state.cmake_profile("Tools"))
+end
+dialog.actions["<F6>"](nil, "zlib", 1, function() end)
+h.contains("switch updates the profile shown in the browser", dialog.status(), "Tools")
+h.check("switch clears marks from the previous profile", not dialog.status():find("marked", 1, true))
+dialog.actions["<Tab>"]()
+h.eq("browser shows the selected profile's dependencies", dialog.source("")[1].name, "sqlite3")
+state.reload()
+h.eq("the browser persists the active profile", state.active_cmake_profile(), "Tools")
+select.select_cmake_profile = original_select
 finder.open, menu.open = saved_open, saved_menu
 
 -- The CLI catalogue is shared by concurrent lookups, then refreshed explicitly.

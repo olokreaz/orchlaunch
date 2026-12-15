@@ -792,6 +792,9 @@ The plugin provides a complete CLion-like run/debug configuration system for Neo
   along with their overrides. With no marks, the action uses the focused row.
   For a versioned or feature-specific add, open the package and use `f` and
   `v`. Confirm with `a` or **Add** in the package screen.
+- The browser shows the active CMake profile and manifest path. Use `F6` or
+  **Switch CMake profile** in project actions to open the selected profile's
+  package workspace.
 - **Project actions** (`Ctrl-o`) open the raw manifest, overrides and manifest
   fields. They also select a local vcpkg checkout, link its toolchain to the
   active CMake profile,

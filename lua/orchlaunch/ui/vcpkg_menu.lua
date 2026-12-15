@@ -29,6 +29,38 @@ local function manifest_label(manifest)
     return short ~= "" and short or manifest.path
 end
 
+local function profile_state()
+    local state = require("orchlaunch.state")
+    if state.is_loaded() then
+        return state
+    end
+end
+
+local function can_switch_profile()
+    local state = profile_state()
+    return state and #state.cmake_profiles() > 1
+end
+
+local function switch_profile(back)
+    local state = profile_state()
+    require("orchlaunch.select").select_cmake_profile({
+        prompt = "Choose CMake profile for vcpkg",
+        on_cancel = back,
+        on_select = function(profile)
+            local previous = state.active_cmake_profile()
+            if profile.name == previous then
+                return back()
+            end
+            state.set_active_cmake_profile(profile.name)
+            if not state.save() then
+                state.set_active_cmake_profile(previous)
+                return back()
+            end
+            M.open()
+        end,
+    })
+end
+
 --- Persists the manifest; the caller decides whether to continue on failure.
 ---@param manifest OrchVcpkgManifest
 ---@return boolean ok
@@ -1251,6 +1283,9 @@ browse_catalogue = function(manifest, back, query, initial_index, view)
     local existing, added_index, all_index = {}, {}, {}
     local added_count, catalogue_count = 0, 0
     local installed = vcpkg.installed(true)
+    local state = profile_state()
+    local profile = state and state.active_cmake_profile()
+    local switchable = can_switch_profile()
 
     local function reopen(needle, position)
         return function()
@@ -1361,7 +1396,8 @@ browse_catalogue = function(manifest, back, query, initial_index, view)
             local scope = view.scope == "added" and ("[" .. added .. "]  " .. all)
                 or (added .. "  [" .. all .. "]")
             local marked = vim.tbl_count(view.marked)
-            return "vcpkg · " .. scope .. (marked > 0 and (" · %d marked"):format(marked) or "")
+            local title = profile and ("vcpkg · " .. profile) or "vcpkg"
+            return title .. " · " .. scope .. (marked > 0 and (" · %d marked"):format(marked) or "")
         end,
         empty = function()
             if view.scope == "all" and not index then
@@ -1379,10 +1415,15 @@ browse_catalogue = function(manifest, back, query, initial_index, view)
         initial_index = initial_index,
         side_preview = true,
         footer = {
+            "Manifest " .. manifest_label(manifest),
             "Enter details · Tab Added/All · ^T mark · ^A add · ^D remove",
-            "^O project actions · ^R reload catalogue · Esc close",
+            (switchable and "F6 profile · " or "") .. "^O project actions · ^R reload · Esc close",
         },
         actions = {
+            ["<F6>"] = switchable and function(_, needle, position, close)
+                close()
+                switch_profile(reopen(needle, position))
+            end or nil,
             ["<Tab>"] = function()
                 view.scope = view.scope == "added" and "all" or "added"
                 refresh()
@@ -1826,6 +1867,15 @@ open_project_actions = function(manifest, back, manual)
     if manual then
         table.insert(items, 2, { label = "Add a port by name…", run = manual })
     end
+    if can_switch_profile() then
+        table.insert(items, 2, {
+            label = "Switch CMake profile…",
+            hint = profile_state().active_cmake_profile(),
+            run = function()
+                switch_profile(back)
+            end,
+        })
+    end
     table.insert(items, #items, {
         label = "CMake output",
         run = function()
@@ -2006,31 +2056,42 @@ function M.open()
     end
 
     local dir = vcpkg.dir()
-    return open_screen({
-        title = "vcpkg manifest",
-        items = {
-            { separator = true, label = "no vcpkg.json in " .. vim.fn.fnamemodify(dir, ":~:.") },
-            {
-                label = "Create vcpkg manifest…",
-                hint = vcpkg.FILE,
-                run = function()
-                    create_manifest(dir, nil, M.open)
-                end,
-            },
-            {
-                label = "Import classic packages…",
-                hint = "select installed packages for a new vcpkg.json",
-                run = function()
-                    import_classic_packages(dir)
-                end,
-            },
-            {
-                label = "Open " .. vim.fn.fnamemodify(dir, ":~:."),
-                run = function()
-                    vim.cmd("edit " .. vim.fn.fnameescape(dir))
-                end,
-            },
+    local items = {
+        { separator = true, label = "no vcpkg.json in " .. vim.fn.fnamemodify(dir, ":~:.") },
+        {
+            label = "Create vcpkg manifest…",
+            hint = vcpkg.FILE,
+            run = function()
+                create_manifest(dir, nil, M.open)
+            end,
         },
+        {
+            label = "Import classic packages…",
+            hint = "select installed packages for a new vcpkg.json",
+            run = function()
+                import_classic_packages(dir)
+            end,
+        },
+        {
+            label = "Open " .. vim.fn.fnamemodify(dir, ":~:."),
+            run = function()
+                vim.cmd("edit " .. vim.fn.fnameescape(dir))
+            end,
+        },
+    }
+    if can_switch_profile() then
+        table.insert(items, 2, {
+            label = "Switch CMake profile…",
+            run = function()
+                switch_profile(M.open)
+            end,
+        })
+    end
+    local state = profile_state()
+    local profile = state and state.active_cmake_profile()
+    return open_screen({
+        title = profile and ("vcpkg · " .. profile) or "vcpkg manifest",
+        items = items,
         footer = "q close",
     })
 end

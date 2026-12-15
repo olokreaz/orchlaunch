@@ -167,7 +167,7 @@ function M.select_toolchain(opts)
 end
 
 --- Selects a CMake profile.
----@param opts? { kind?: "configure" | "build" | "all", prompt?: string, on_select: fun(profile: OrchCMakeProfile) }
+---@param opts? { kind?: "configure" | "build" | "all", prompt?: string, on_select: fun(profile: OrchCMakeProfile), on_cancel?: fun() }
 function M.select_cmake_profile(opts)
     opts = opts or {}
     if not state.is_loaded() then
@@ -220,6 +220,8 @@ function M.select_cmake_profile(opts)
     }, function(choice)
         if choice and opts.on_select then
             opts.on_select(choice.profile)
+        elseif not choice and opts.on_cancel then
+            opts.on_cancel()
         end
     end)
 end

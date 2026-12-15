@@ -323,7 +323,8 @@ dependencies. Mark packages with `Ctrl-t` and add or remove them together with
 `Ctrl-a` or `Ctrl-d`. Press Enter for package details, including `f` for features
 and `v` for a minimum version or exact pin.
 
-`Ctrl-o` opens project actions for the manifest, checkout and CMake profile,
+The browser shows the active CMake profile and manifest path. Use `F6` to
+switch profiles or `Ctrl-o` to open project actions for the manifest, checkout and CMake profile,
 configuration and output. `Ctrl-r` reloads the vcpkg catalogue. If the project
 has no `vcpkg.json`, the menu can create one or import selected packages
 from the classic vcpkg install tree.
