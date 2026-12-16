@@ -113,6 +113,57 @@ local empty = assert(requirements.open(project .. "/new-conanfile.txt"))
 h.check("manual additions accept Conan version ranges", requirements.edit(empty, { kind = "add", name = "zlib/[>=1 <2]" }))
 h.contains("adding to a new manifest prepares CMake generators", requirements.text(empty), "CMakeToolchain")
 
+local config = require("orchlaunch.config")
+local state = require("orchlaunch.state")
+local adapter = require("orchlaunch.dependencies.backends.conan")
+local checkout = fixture .. "/checkout"
+local worktree = checkout .. "/pe"
+local source_dir = worktree .. "/Engine"
+local recipes_dir = worktree .. "/recipes with spaces"
+h.write(source_dir .. "/CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\n")
+h.write(source_dir .. "/conanfile.txt", "[requires]\nsample/1.0\n")
+h.write(recipes_dir .. "/conanfile.txt", "[requires]\nfmt/10.2.1\n")
+h.check("create nested OrchLaunch project", require("orchlaunch.project").create(worktree))
+local cmake_file = worktree .. "/.orch/cmake_settings.json"
+local cmake = assert(config.load(cmake_file))
+cmake.cmake.source_dir = "${workspace}/Engine"
+h.check("configure a CMake project below .orch", config.save(cmake_file, cmake))
+state.setup(worktree)
+vim.cmd.cd(worktree)
+local nested, nested_document = adapter.open()
+h.eq("uses the inherited CMake source directory", nested_document.path, source_dir .. "/conanfile.txt")
+local settings = nested:settings(nested_document)
+h.eq("completes macro names", settings[2].path.complete("${conan")[1].word, "${conanfiledir}/")
+h.eq("completes the manifest directory with a space", settings[1].path.complete("${workspace}/reci")[1].word,
+    "${workspace}/recipes with spaces/")
+h.eq("completes conanfile.txt", settings[1].path.complete("${workspace}/recipes with spaces/con")[1].word,
+    "${workspace}/recipes with spaces/conanfile.txt")
+h.eq("output paths support the CMake root", settings[2].path.resolve("${cmakeroot}/build/third-party"),
+    source_dir .. "/build/third-party")
+h.check("unknown macros fail validation", not settings[2].path.resolve("${typo}/build"))
+h.check("retains the raw output template", nested:set_output("{conanfiledir}/build/thirdparty"))
+local switched, picked = nested:set_manifest("${workspace}/recipes with spaces/conanfile.txt")
+h.check("can switch to a separate manifest", switched)
+h.eq("opens the new document immediately", picked.path, recipes_dir .. "/conanfile.txt")
+h.eq("output is recalculated from the new manifest", nested.out, recipes_dir .. "/build/thirdparty")
+local saved_paths = assert(config.load(worktree .. "/.orch/conan.json"))
+h.eq("settings store a portable path expression", saved_paths.output, "{conanfiledir}/build/thirdparty")
+h.eq("the manifest expression is saved verbatim", saved_paths.manifest, "${workspace}/recipes with spaces/conanfile.txt")
+vim.cmd.cd(fixture)
+local relocated = fixture .. "/relocated"
+h.check("move the checkout", vim.uv.fs_rename(checkout, relocated))
+local moved = relocated .. "/pe"
+vim.cmd.cd(moved)
+state.setup(moved)
+local reopened, reopened_document = adapter.open()
+h.eq("reopening resolves the manifest inside the moved checkout", reopened_document.path,
+    moved .. "/recipes with spaces/conanfile.txt")
+h.eq("reopening resolves the output inside the moved checkout", reopened.out,
+    moved .. "/recipes with spaces/build/thirdparty")
+reopened.compatible = true
+h.check("Conan receives the expanded output argument",
+    vim.tbl_contains(reopened:argv("install"), "--output-folder=" .. reopened.out))
+
 options.setup({ conan = false, vcpkg = true })
 commands.register()
 h.eq("disabling Conan removes its command", vim.fn.exists(":OrchLaunchConan"), 0)

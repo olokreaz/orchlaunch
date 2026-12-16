@@ -1,24 +1,10 @@
 local cli = require("orchlaunch.dependencies.conan.cli")
 local manifest = require("orchlaunch.dependencies.conan.manifest")
+local paths = require("orchlaunch.dependencies.conan.paths")
 local search = require("orchlaunch.dependencies.search")
 local config = require("orchlaunch.config")
 
 local M = { label = "Conan 2", create_label = "Create conanfile.txt", add_prompt = "Conan reference (name/version)" }
-
-local function project_dir()
-    local state = require("orchlaunch.state")
-    if state.is_loaded() then
-        local source = state.cmake_source_dir()
-        if state.cmake_settings().source_dir and state.cmake_settings().source_dir ~= ""
-            or vim.uv.fs_stat(vim.fs.joinpath(source, "conanfile.txt")) then
-            return source
-        end
-        return state.root()
-    end
-    local cwd = vim.fn.getcwd()
-    local nearest = vim.fs.find("conanfile.txt", { path = cwd, upward = true, type = "file" })[1]
-    return nearest and vim.fs.dirname(nearest) or cwd
-end
 
 local function object(value)
     return type(value) == "table" and value or {}
@@ -62,18 +48,26 @@ local function decode_graph(payload)
 end
 
 function M.open()
-    local directory = project_dir()
-    local path = vim.fs.joinpath(directory, "conanfile.txt")
-    local document, err, disk = manifest.open(path)
+    local project = paths.project()
+    local saved, settings_error = config.load(project.settings_file)
+    saved = saved or {}
+    local manifest_value = type(saved.manifest) == "string" and saved.manifest or ""
+    local output_value = type(saved.output) == "string" and saved.output or ""
+    local path, path_error = paths.manifest(manifest_value, project)
+    local document, err, disk
+    if path then document, err, disk = manifest.open(path) end
+    path = path or project.default_manifest
+    local out, output_error = paths.output(output_value, project, path)
     local executable = vim.fn.exepath("conan")
     local self = setmetatable({
-        path = path, directory = directory, executable = executable ~= "" and executable or nil,
+        path = path, directory = vim.fs.dirname(path), executable = executable ~= "" and executable or nil,
+        project = project, manifest_value = manifest_value, output_value = output_value,
         disk = disk, profiles_list = {}, remotes = {}, host = "default", build = "default",
-        out = vim.fs.joinpath(directory, "build", "conan"), settings_overrides = {}, profile_settings = {}, profile_paths = {},
+        out = out, output_error = output_error, settings_overrides = {}, profile_settings = {}, profile_paths = {},
         installed = {}, recipes = {}, inspected = {}, failed = {}, queued = {},
     }, { __index = M })
     self:refresh_installed()
-    return self, document, err
+    return self, document, settings_error or path_error or err or output_error
 end
 
 function M:context_label()
@@ -102,8 +96,33 @@ function M:state_file()
 end
 
 function M:refresh_installed()
+    if not self.out then self.installed = {}; return end
     local file = config.load(self:state_file())
     self.installed = type(file) == "table" and object(file.installed) or {}
+end
+
+function M:set_manifest(value)
+    local path, err = paths.manifest(value, self.project)
+    if not path then return false, err end
+    local document, manifest_error, disk = manifest.open(path)
+    if not document then return false, manifest_error end
+    local ok, save_error = paths.save(self.project, "manifest", value)
+    if not ok then return false, save_error end
+    self.manifest_value, self.path, self.directory, self.disk = value, path, vim.fs.dirname(path), disk
+    self.out, self.output_error = paths.output(self.output_value, self.project, path)
+    self.recipes, self.inspected, self.failed, self.queued = {}, {}, {}, {}
+    self:refresh_installed()
+    return true, document
+end
+
+function M:set_output(value)
+    local out, err = paths.output(value, self.project, self.path)
+    if not out then return false, err end
+    local ok, save_error = paths.save(self.project, "output", value)
+    if not ok then return false, save_error end
+    self.output_value, self.out, self.output_error = value, out, nil
+    self:refresh_installed()
+    return true
 end
 
 function M:capture_install(nodes)
@@ -486,7 +505,13 @@ function M:settings(document)
     end
     local scope = self.remote == false and "Local cache only" or self.remote or "All enabled remotes"
     local rows = {
-        { label = "Manifest", value = self.path, file = document and document.exists and self.path or nil },
+        { label = "Manifest path", value = self.manifest_value, description = self.path, reload = false,
+            path = paths.completion("manifest", self.project, self.path), replaces_manifest = true,
+            input = function(value) return self:set_manifest(value) end },
+        { label = "Output folder", value = self.output_value ~= "" and self.output_value or paths.default_output,
+            description = self.out or self.output_error, reload = false,
+            path = paths.completion("output", self.project, self.path),
+            input = function(value) return self:set_output(value) end },
         { label = "Conan executable", value = self.version or self.executable or "Install Conan 2 and put conan on PATH" },
         {
             label = "Remote selection", value = scope, choices = self.compatible and remotes or nil, reload = true,
@@ -497,20 +522,15 @@ function M:settings(document)
                 self:refresh_installed()
             end,
         },
-        { label = "Output folder", value = self.out, reload = false,
-            input = function(value)
-                local folder = value:gsub("^~/", (vim.uv.os_homedir() or "~") .. "/")
-                self.out = config.is_absolute(folder) and vim.fs.normalize(folder)
-                    or vim.fs.joinpath(self.directory, folder)
-                self:refresh_installed()
-                return true
-            end },
         {
             label = "Build missing binaries", value = self.build_missing == false and "Off" or "On",
             choices = { { label = "On", value = true }, { label = "Off", value = false } },
             set = function(value) self.build_missing = value end,
         },
     }
+    if document and document.exists then
+        rows[#rows + 1] = { label = "Open conanfile.txt", value = self.path, file = self.path }
+    end
     local lockfile = vim.fs.joinpath(self.directory, "conan.lock")
     if vim.uv.fs_stat(lockfile) then
         rows[#rows + 1] = { label = "Lockfile", value = lockfile, file = lockfile,
@@ -558,7 +578,8 @@ function M:argv(operation, context)
     if operation == "inspect" and context then
         args = { "graph", "info", (context.context == "build" and "--tool-requires=" or "--requires=") .. context.reference }
     elseif operation == "install" then
-        args = { "install", self.path, "--output-folder=" .. self.out }
+        args = { "install", self.path }
+        if self.out then args[#args + 1] = "--output-folder=" .. self.out end
         if self.build_missing ~= false then args[#args + 1] = "--build=missing" end
         for _, name in ipairs(vim.fn.sort(vim.tbl_keys(self.queued))) do args[#args + 1] = "--update=" .. name end
     elseif operation == "graph" then
@@ -572,6 +593,7 @@ function M:argv(operation, context)
 end
 
 function M:run(operation, output, done, context)
+    if operation == "install" and self.output_error then return nil, self.output_error end
     local args = self:argv(operation, context)
     if not args then return nil, "Conan 2 is unavailable for this operation" end
     if self:requires_manifest(operation) and manifest.read(self.path) ~= self.disk then

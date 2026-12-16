@@ -81,6 +81,24 @@ version capability removes its corresponding action. The Conan adapter uses the 
 options and native version ranges. Its line-oriented manifest editor is
 independent of the vcpkg JSON editor.
 
+### Conan paths
+
+Open **Settings** (`4`) and select **Manifest path** or **Output folder**.
+Open the field's action with Enter. The path editor previews the resolved path
+and completes variables and filesystem paths with Tab. Empty fields restore
+automatic manifest selection or the default output folder.
+
+- `${workspace}` and `${orch}` refer to the OrchLaunch project and its configuration directory.
+- `${cmakeroot}` and `${sourceDir}` point to the active CMake source directory.
+- `${buildDir}` points to the active CMake build directory.
+- `${conanfiledir}` points to the selected manifest's directory and is available for the output folder.
+  For example, `${conanfiledir}/build/thirdparty` and `{conanfiledir}/build/thirdparty` are equivalent.
+
+Relative manifest paths start at the project root. Relative output folders
+start at the manifest directory. The expressions are saved in
+`.orch/conan.json` or in `.orch-conan.json` for standalone projects, so a
+checkout can move while preserving the relationship between its directories.
+
 ## Neovim captures
 
 - [Dependencies and the package panel at 142 columns](screenshots/dependencies.png)

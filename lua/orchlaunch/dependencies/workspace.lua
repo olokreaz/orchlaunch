@@ -126,7 +126,7 @@ function M.open(model, on_close)
     local focus_order = { "nav", "list", "details" }
     local nav_selection, detail_selection = 1, 0
     local detail_mode, version_mode = nil, "minimum"
-    local query_before_search
+    local query_before_search, close_path_input
     local searching, closed, resizing = false, false, false
     local expanded_layout = false
     local detail_rows, detail_actions = {}, {}
@@ -152,6 +152,7 @@ function M.open(model, on_close)
     local function close()
         if closed then return end
         closed = true
+        if close_path_input then close_path_input() end
         if searching then vim.cmd.stopinsert() end
         api.nvim_del_augroup_by_id(group)
         for _, pane in pairs(panes) do pane:close() end
@@ -229,7 +230,27 @@ function M.open(model, on_close)
     local run
     local function edit_setting(item)
         if not item or model.job then return end
-        if item.choices then
+        if item.path then
+            if item.replaces_manifest and #model.changes > 0 then
+                model.error = "Apply or discard staged changes before switching manifests."
+                redraw()
+                return
+            end
+            close_path_input = require("orchlaunch.dependencies.path_input").open(item, function(value)
+                if closed then return false, "The dependency workspace is closed" end
+                local ok, result = item.input(value)
+                if not ok then return false, result end
+                if item.replaces_manifest then
+                    model.original = result
+                    model:discard()
+                    model.log, model.tail, model.last_result = {}, "", nil
+                end
+                model.graph, model.row_cache, model.error = nil, nil, nil
+                model.expanded = {}
+                redraw()
+                return true
+            end)
+        elseif item.choices then
             vim.ui.select(item.choices, {
                 prompt = item.label, format_item = function(choice) return choice.label end,
             }, function(choice)
@@ -511,7 +532,7 @@ function M.open(model, on_close)
                 text(row.description, "Muted")
                 if row.choices or row.file or row.action or row.input or row.operation then
                     add("")
-                    add(row.choices and "Select…" or row.file and "Open file…" or "Stage change…", "Available",
+                    add(row.path and "Edit path…" or row.choices and "Select…" or row.file and "Open file…" or "Stage change…", "Available",
                         function() edit_setting(row) end)
                 end
             end
