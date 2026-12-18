@@ -1,6 +1,6 @@
 # Build Profiles Matrix
 
-Статус: M1, базовый профильный контекст реализован. Пятый пункт [дорожной карты](../FUTURES.md).
+Статус: первая версия реализована, этапы M1–M5. Пятый пункт [дорожной карты](../FUTURES.md).
 
 ## Цель и границы первой версии
 
@@ -243,7 +243,7 @@ multi-config. До построения UI проверить точность r
 побочных изменений active. M1 и M2 подготавливают общую инфраструктуру также
 для CMake Cache Editor, Project View и CTest Explorer.
 
-### Прогресс M1
+### Реализация M1–M5
 
 - [x] `profile_context.lua`: `cmake.resolve_profile(name | profile | nil)`
   возвращает собственные source/build/install directories, toolchain,
@@ -258,11 +258,22 @@ multi-config. До построения UI проверить точность r
 - [x] `tests/profile_context_test.lua`: два независимых manual-профиля,
   настоящий configure/build/CTest с Clang/GCC, наследуемые presets и реальная
   Ninja Multi-Config сборка с проверкой артефактов Debug/Release.
-- [ ] Сверить запрошенные значения с фактическими компиляторами, архитектурой
-  и путями из CMake cache/File API. Расширить проверку configure overrides и
-  совместимости каталогов в M2.
-- [ ] M2: единая активация с validation, фиксация контекста всех цепочек runner,
-  инвалидация File API, синхронизация clangd по configuration.
+- [x] M2: `profiles.lua` проверяет source/generator/compiler/configuration по
+  CMakeCache, блокирует переключение во время процесса, сохраняет active и
+  синхронизирует File API и clangd. Async-цепочки проверяют профильный контекст.
+- [x] M3: `profile_matrix.lua` и `ui/profile_matrix.lua` реализуют матрицу,
+  фильтрацию, выбор проекта, подробности и вызовы существующего runner.
+- [x] M4: preview генерации, выбор включённых строк, редактирование имени и
+  каталога, импорт, клонирование и удаление. `state.save_cmake()` сохраняет
+  изменения одной транзакцией с проверкой внешнего изменения файла.
+- [x] M5: состояния операций, проверка устаревшего CMakeLists/File API,
+  документация, тесты контекста, активации, матрицы, генерации и e2e-сценарий
+  Clang/GCC × Debug/Release с реальными сборками, CTest и compile commands.
+
+Полная идентификация всех внешних CMake inputs и автоматический host/target
+cross-toolchain discovery остаются направлениями дальнейшего развития.
+Первая версия выводит архитектуру из заданного target/processor или preset;
+для неизвестной архитектуры используется Unknown.
 
 ## Проверки и критерии завершения
 

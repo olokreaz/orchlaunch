@@ -273,6 +273,7 @@ end
 ---@param path string
 ---@return table?
 local function read_json_file(path)
+    if not path then return nil end
     local file = io.open(path, "r")
     if not file then
         return nil
@@ -296,8 +297,9 @@ local function newest_file(pattern)
     local best, best_time = nil, -1
 
     for _, file in ipairs(files) do
-        local time = vim.fn.getftime(file)
-        if time > best_time then
+        local stat = vim.uv.fs_stat(file)
+        local time = stat and (stat.mtime.sec + stat.mtime.nsec / 1e9) or -1
+        if time > best_time or (time == best_time and best and file > best) then
             best, best_time = file, time
         end
     end
@@ -974,7 +976,9 @@ end
 function M.read_compile_commands()
     local ctx = M.resolve_profile()
     local binary_dir = ctx.binary_dir
-    local multi = ctx.generator and ctx.generator:find("Multi-Config", 1, true)
+    local cache = require("orchlaunch.profiles").cache(ctx)
+    local multi = (ctx.generator and ctx.generator:find("Multi-Config", 1, true))
+        or (cache and cache.CMAKE_CONFIGURATION_TYPES and cache.CMAKE_CONFIGURATION_TYPES ~= "")
 
     local database = vim.fs.joinpath(binary_dir, "compile_commands.json")
     if not multi and vim.fn.filereadable(database) == 1 then

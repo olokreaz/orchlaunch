@@ -30,11 +30,11 @@ local run_state = require("orchlaunch.runner.state")
 ---@param result OrchProcessResult
 ---@param in_terminal? boolean
 ---@return boolean
-local function report_cmake_result(label, spec, result, in_terminal)
+local function report_cmake_result(label, spec, result, in_terminal, ctx)
     -- Compiler diagnostics go to the standard quickfix list; trouble.nvim,
     -- snacks.nvim and `:copen` render it without any OrchLaunch-specific UI.
     local output = process.combined(result)
-    local qf_cwd = label == "configure" and spec.cwd or cmake.binary_dir()
+    local qf_cwd = label == "configure" and spec.cwd or ctx.binary_dir
     integrations.quickfix((("OrchLaunch: CMake %s"):format(label)), output, qf_cwd)
 
     if not process.succeeded(result) then
@@ -59,25 +59,62 @@ local function report_cmake_result(label, spec, result, in_terminal)
     return true
 end
 
+local function check_context(ctx)
+    if not profiles.current(ctx) then
+        notify("CMake profile changed during operation", WARN)
+        return false
+    end
+    local status, errors = profiles.inspect(ctx)
+    if status == "Conflict" or status == "Unavailable" then
+        notify(table.concat(errors, "\n"), ERROR)
+        return false
+    end
+    return true
+end
+
+local running_status = { configure = "Configuring", build = "Building", clean = "Building", install = "Building", test = "Testing" }
+
+local function finish_step(label, spec, result, in_terminal, ctx)
+    local ok = report_cmake_result(label, spec, result, in_terminal, ctx)
+    if result.cancelled then
+        profiles.mark(ctx, "Cancelled")
+        return false
+    end
+    if not ok then
+        profiles.mark(ctx, "Failed", process.summary(result))
+        return false
+    end
+    profiles.mark(ctx, nil)
+    if not profiles.current(ctx) then return false end
+    if label == "configure" then
+        cmake.refresh_targets()
+        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
+    end
+    return true
+end
+
 --- Runs a CMake step spec synchronously, in the tool window when configured.
 ---@param label string
 ---@param spec OrchProcessSpec
 ---@return boolean
-local function run_cmake_spec(label, spec)
+local function run_cmake_spec(label, spec, ctx)
+    ctx = ctx or cmake.resolve_profile()
+    if not check_context(ctx) then return false end
+    profiles.mark(ctx, running_status[label])
     spec.timeout = spec.timeout or DEFAULT_TIMEOUT_MS
 
     if terminal.enabled() then
         -- `R` in the output window repeats this step (CLion's Rerun).
         terminal.set_rerun(function()
-            run_cmake_spec(label, spec)
+            run_cmake_spec(label, spec, ctx)
         end)
         local result = terminal.run(spec, label)
         if result then
-            return report_cmake_result(label, spec, result, true)
+            return finish_step(label, spec, result, true, ctx)
         end
     end
 
-    return report_cmake_result(label, spec, process.run(spec), false)
+    return finish_step(label, spec, process.run(spec), false, ctx)
 end
 
 --- Runs a process asynchronously and delivers the result on the main loop.
@@ -94,6 +131,7 @@ local function start_async(spec, label, on_done)
         end
         finished = true
         vim.schedule(function()
+            if run_state.was_cancelled(job) then result.cancelled = true; result.code = -1 end
             run_state.clear_if(job)
             on_done(result)
         end)
@@ -110,7 +148,10 @@ end
 ---@param label string
 ---@param spec OrchProcessSpec
 ---@param on_done fun(ok: boolean)
-local function run_cmake_spec_async(label, spec, on_done)
+local function run_cmake_spec_async(label, spec, on_done, ctx)
+    ctx = ctx or cmake.resolve_profile()
+    if not check_context(ctx) then on_done(false); return end
+    profiles.mark(ctx, running_status[label])
     spec.timeout = spec.timeout or DEFAULT_TIMEOUT_MS
 
     if terminal.enabled() then
@@ -118,15 +159,16 @@ local function run_cmake_spec_async(label, spec, on_done)
         local job
         -- `R` in the output window repeats this step (CLion's Rerun).
         terminal.set_rerun(function()
-            run_cmake_spec_async(label, spec, on_done)
+            run_cmake_spec_async(label, spec, on_done, ctx)
         end)
         local started = terminal.start(spec, label, function(result)
             if finished then
                 return
             end
             finished = true
+            if run_state.was_cancelled(job) then result.cancelled = true; result.code = -1 end
             run_state.clear_if(job)
-            on_done(report_cmake_result(label, spec, result, true))
+            on_done(finish_step(label, spec, result, true, ctx))
         end)
         if started then
             job = started
@@ -138,7 +180,7 @@ local function run_cmake_spec_async(label, spec, on_done)
     end
 
     start_async(spec, label, function(result)
-        on_done(report_cmake_result(label, spec, result, false))
+        on_done(finish_step(label, spec, result, false, ctx))
     end)
 end
 
@@ -150,7 +192,7 @@ function M.cancel()
         notify("no build or tool step is running", WARN)
         return false
     end
-    run_state.clear()
+    run_state.cancel_job(job)
     local ok = pcall(job.kill, job, 15)
     if ok then
         notify(("cancelled %s"):format(label or "process"), WARN)
@@ -161,11 +203,7 @@ function M.cancel()
 end
 
 local function prepare_configure(ctx)
-    local status, errors = profiles.inspect(ctx)
-    if status == "Conflict" or status == "Unavailable" then
-        notify(table.concat(errors, "\n"), ERROR)
-        return false
-    end
+    if not check_context(ctx) then return false end
     cmake.prepare_file_api(ctx.binary_dir)
     return true
 end
@@ -209,7 +247,6 @@ local function run_cmake_step_async(step, target, on_done, ctx)
             on_done(false)
             return
         end
-        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
         run_cmake_spec_async("build", cmake.build_spec(target, ctx), function(built)
             if not profiles.current(ctx) then
                 on_done(false)
@@ -313,9 +350,6 @@ function M.configure_async(cb)
         ok = ok and profiles.current(ctx)
         if ok then
             notify("CMake configure finished")
-            -- Configure regenerates the File API replies; let integrations
-            -- (clangd sync, ...) pick up the fresh compile commands.
-            vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
         end
         if cb then
             cb(ok)
@@ -407,7 +441,6 @@ function M.test_async(cb)
             end
             return
         end
-        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
         run_cmake_spec_async("build", cmake.build_spec(nil, ctx), function(built)
             if not built or not profiles.current(ctx) then
                 if cb then

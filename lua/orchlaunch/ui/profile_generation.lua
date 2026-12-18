@@ -3,6 +3,7 @@ local api = vim.api
 local model = require("orchlaunch.profile_matrix")
 local state = require("orchlaunch.state")
 local notify = require("orchlaunch.notify").notify
+local picker = require("orchlaunch.ui.picker")
 local M = {}
 
 local function split(value)
@@ -36,20 +37,16 @@ function M.open(opts, on_done, draft)
     vim.bo[buf].filetype = "orchlaunch-profile-preview"
     local width = math.max(20, math.min(vim.o.columns - 6, 125))
     local height = math.max(8, math.min(vim.o.lines - 6, 28))
-    local win = api.nvim_open_win(
-        buf,
-        true,
-        {
-            relative = "editor",
-            width = width,
-            height = height,
-            row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
-            col = math.max(0, math.floor((vim.o.columns - width) / 2)),
-            style = "minimal",
-            border = "rounded",
-            title = draft and " Clone profile " or " Generate build profiles ",
-        }
-    )
+    local win = api.nvim_open_win(buf, true, {
+        relative = "editor",
+        width = width,
+        height = height,
+        row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+        col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+        style = "minimal",
+        border = "rounded",
+        title = draft and " Clone profile " or " Generate build profiles ",
+    })
     vim.wo[win].wrap = false
     local self = { rows = draft or model.generate(opts), opts = opts, index = 1, buf = buf, win = win }
     local first_row
@@ -66,6 +63,7 @@ function M.open(opts, on_done, draft)
                 "s Source: " .. opts.source,
                 "g Generator: " .. opts.generator,
                 "o Build root: " .. opts.build_root,
+                "p Base profile: " .. (opts.base and opts.base.name or "Default"),
                 "",
             }
         end
@@ -93,6 +91,8 @@ function M.open(opts, on_done, draft)
             end
             lines[#lines + 1] = "Name: " .. row.profile.name
             lines[#lines + 1] = "Build: " .. row.context.binary_dir
+            lines[#lines + 1] = "Compiler: " .. (row.context.compilers.CXX or row.context.compilers.C or "Auto")
+            lines[#lines + 1] = "Architecture: " .. (row.context.architecture or "Unknown")
         end
         lines[#lines + 1] = ""
         lines[#lines + 1] = "Space Include   e Edit name/path   w Apply   q Cancel"
@@ -124,6 +124,27 @@ function M.open(opts, on_done, draft)
         )
     end
     if not draft then
+        map("p", function()
+            local choices = { { name = "Default" } }
+            for _, profile in ipairs(state.cmake_profiles()) do
+                if not profile.configure_preset then
+                    choices[#choices + 1] = { name = profile.name, profile = profile }
+                end
+            end
+            picker.select(choices, {
+                prompt = "Base manual profile",
+                format_item = function(item)
+                    return item.name
+                end,
+            }, function(item)
+                if item then
+                    opts.base = item.profile
+                    self.rows = model.generate(opts)
+                    self.index = 1
+                    self.render()
+                end
+            end)
+        end)
         map("t", function()
             change("toolchains", "Toolchain names (comma-separated): ", true)
         end)

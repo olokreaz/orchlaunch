@@ -6,7 +6,22 @@ local M = {}
 
 local active_job = nil
 local active_label = nil
+local jobs = {}
+local sequence = 0
 local terminals = {}
+local cancelled = setmetatable({}, { __mode = "k" })
+
+function M.cancel_job(job)
+    cancelled[job] = true
+end
+
+function M.was_cancelled(job)
+    if job and cancelled[job] then
+        cancelled[job] = nil
+        return true
+    end
+    return false
+end
 
 function M.track_terminal(channel)
     terminals[channel] = true
@@ -33,6 +48,11 @@ end
 ---@param job vim.SystemObj
 ---@param label string
 function M.set(job, label)
+    if not job then
+        return
+    end
+    sequence = sequence + 1
+    jobs[job] = { label = label, sequence = sequence }
     active_job = job
     active_label = label
 end
@@ -41,14 +61,26 @@ end
 function M.clear()
     active_job = nil
     active_label = nil
+    jobs = {}
 end
 
 --- Clears the running step only if it is still `job`. A finished older job
 --- must not erase a newer one that has taken over.
 ---@param job vim.SystemObj
 function M.clear_if(job)
+    if not job then
+        return
+    end
+    jobs[job] = nil
     if active_job == job then
-        M.clear()
+        active_job, active_label = nil, nil
+        local newest = -1
+        for candidate, item in pairs(jobs) do
+            if item.sequence > newest then
+                newest = item.sequence
+                active_job, active_label = candidate, item.label
+            end
+        end
     end
 end
 

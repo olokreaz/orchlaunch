@@ -36,6 +36,7 @@ require("orchlaunch.runner").build_async(nil, function(ok)
     completed = ok
 end)
 h.eq("one configure step started", #calls, 1)
+h.eq("running configure is visible", profiles.inspect(cmake.resolve_profile()), "Configuring")
 h.eq("activation blocked during configure", profiles.activate("Debug"), false)
 -- A low-level state change can still occur on external edits/reload.
 state.set_active_cmake_profile("Debug")
@@ -45,5 +46,23 @@ vim.wait(1000, function()
 end)
 h.eq("changed context aborts chain", completed, false)
 h.eq("no build started in another profile", #calls, 1)
+state.set_active_cmake_profile("Release")
+completed = nil
+require("orchlaunch.runner").build_async(nil, function(ok)
+    completed = ok
+end)
+h.eq("cancel requests process termination", require("orchlaunch.runner").cancel(), true)
+h.eq("still busy until process completion", profiles.busy(), "configure")
+finish({ code = 0, stdout = "", stderr = "" })
+vim.wait(1000, function()
+    return completed ~= nil
+end)
+h.eq("cancelled configure cannot advance even on exit zero", completed, false)
+h.eq("cancelled state visible", profiles.inspect(cmake.resolve_profile()), "Cancelled")
+runner.set("older", "older")
+runner.set("newer", "newer")
+runner.clear_if("newer")
+h.eq("older concurrent operation still blocks activation", profiles.busy(), "older")
+runner.clear()
 process.start = original_start
 h.done("profile activation")

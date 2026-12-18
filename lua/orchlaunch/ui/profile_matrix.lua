@@ -106,16 +106,22 @@ function M.open()
                 or { "No matching profiles" }
         end
         local ctx = item.context
+        local metadata = item.metadata or {}
+        local compilers = metadata.compilers or ctx.compilers
+        local versions = metadata.versions or {}
         local lines = {
             item.name .. " [" .. item.status .. "]",
             ctx.profile.configure_preset and "CMake preset" or "Manual profile",
             "Generator: " .. (ctx.generator or "Auto"),
-            "Compiler: " .. (ctx.compilers.CXX or ctx.compilers.C or "Auto"),
-            "Architecture: " .. (ctx.architecture or "Unknown"),
+            "Compiler: " .. (compilers.CXX or compilers.C or ctx.compilers.CXX or ctx.compilers.C or "Auto"),
+            "Version: " .. (versions.CXX or versions.C or "Unknown"),
+            "Architecture: " .. (metadata.architecture or ctx.architecture or "Unknown"),
             "Configuration: " .. (ctx.configuration or "Auto"),
             "Source: " .. relative(ctx.source_dir),
             "Build: " .. relative(ctx.binary_dir),
             "Install: " .. relative(ctx.install_dir),
+            "Compile commands: " .. (metadata.compile_commands and "available" or "File API / pending"),
+            "CTest: " .. (metadata.ctest and "available" or "pending"),
         }
         for _, kind in ipairs({ "configure", "build", "test" }) do
             if ctx.profile[kind .. "_preset"] then
@@ -152,7 +158,7 @@ function M.open()
         local visible = math.max(1, math.floor((width - label_width - (wide and 36 or 0)) / cell_width))
         local first = math.max(1, self.column - visible + 1)
         local last = math.min(#columns, first + visible - 1)
-        if wide then
+        if wide and not self.details then
             local body = { pad("Toolchain / architecture", label_width) }
             for i = first, last do
                 body[1] = body[1] .. pad(columns[i], cell_width)
@@ -402,6 +408,26 @@ function M.open()
                 api.nvim_win_set_config(win, layout())
                 self.render()
             end
+        end,
+    })
+    local project_root = state.root()
+    api.nvim_create_autocmd("User", {
+        group = group,
+        pattern = { "OrchLaunchProfileStatus", "OrchLaunchProfileChanged" },
+        callback = function()
+            if api.nvim_win_is_valid(win) and state.is_loaded() and state.root() == project_root then
+                self.render(true)
+            end
+        end,
+    })
+    api.nvim_create_autocmd("DirChanged", {
+        group = group,
+        callback = function()
+            vim.schedule(function()
+                if api.nvim_win_is_valid(win) and (not state.is_loaded() or state.root() ~= project_root) then
+                    self.close()
+                end
+            end)
         end,
     })
     api.nvim_create_autocmd("BufWipeout", {

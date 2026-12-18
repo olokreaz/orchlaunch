@@ -32,8 +32,10 @@ function M.build(source, query)
         local ctx = cmake.resolve_profile(profile)
         local toolchain = ctx.toolchain and ctx.toolchain.name or "Auto"
         local compiler = ctx.compilers.CXX or ctx.compilers.C or ""
-        local architecture = ctx.architecture or "Unknown"
-        local generator = ctx.generator or "Auto"
+        local status, errors = profiles.inspect(ctx)
+        local metadata = status ~= "Conflict" and profiles.metadata(ctx) or { compilers = {} }
+        local architecture = ctx.architecture or metadata.architecture or "Unknown"
+        local generator = ctx.generator or metadata.generator or "Auto"
         local configuration = ctx.configuration and ctx.configuration ~= "" and ctx.configuration or "Auto"
         local search = table
             .concat({
@@ -68,9 +70,9 @@ function M.build(source, query)
             end
             local cell = row.cells[configuration] or {}
             row.cells[configuration] = cell
-            local status, errors = profiles.inspect(ctx)
             cell[#cell + 1] = {
                 context = ctx,
+                metadata = metadata,
                 name = profile.name,
                 status = status,
                 errors = errors,

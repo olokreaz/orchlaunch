@@ -21,9 +21,9 @@ toolchains, runner и интеграции с редактором.
 | 4 | LLVM Profiling | P2 | `-ftime-trace` (дорогие translation units, шаблоны, заголовки, оптимизации), LLVM coverage (`llvm-profdata`, `llvm-cov`), диагностика ASan/UBSan/TSan с `llvm-symbolizer`, интеграции clang-tidy/clang-format. |
 | 5 | Build Profiles Matrix | P1 | Матрица конфигураций, toolchains и архитектур, создание и безопасное переключение вариантов сборки. [План реализации и макеты UI](docs/build-profiles-matrix.md). |
 
-**Текущий фокус проектирования — пункт 5, Build Profiles Matrix.** Нумерация
-фиксирует согласованные направления. Общий профильный контекст из Matrix
-будет основой для Cache Editor, Project View, CTest и LLVM-интеграций.
+**Пункт 5, Build Profiles Matrix — реализована первая версия.** Общий
+профильный контекст из Matrix служит основой для Cache Editor, Project View,
+CTest и LLVM-интеграций.
 
 ### Дальнейшее развитие
 
@@ -45,6 +45,7 @@ toolchains, runner и интеграции с редактором.
 - [x] Брейкпоинты проекта: условия, логпоинты, персистентность в `.orch/breakpoints.json`
 - [x] CMake-профили (manual + preset-derived), миграция legacy `[cmake]` → профиль `Default`
 - [x] CRUD профилей, `active`, импорт configure/build presets (`sync_cmake_profiles`)
+- [x] `:OrchLaunchBuildProfiles`: матрица, фильтр, просмотр контекста, preview генерации, клонирование, удаление и переключение
 
 ## CMake (presets + File API + targets)
 - [x] Дискавери CMakePresets.json/User + `include`, `visible/resolve` с наследованием
@@ -122,7 +123,8 @@ toolchains, runner и интеграции с редактором.
 - [ ] UI: автотесты на фокус и edge-cases пустых списков
 - [ ] Документация: troubleshooting sshfs/permissions
 - [ ] Операции package/workflow presets и их импорт в UI (discovery/resolution уже учитывает эти виды; импорт профилей — configure/build, `test_preset` поддерживается в настройках)
-- [ ] Улучшения target discovery: идентификация и инвалидация кеша по контексту и свежести File API/cache. [Build Profiles Matrix, M1–M2](docs/build-profiles-matrix.md)
+- [x] Инвалидация кеша targets при смене профиля и обновлении File API index; проверка совместимости CMakeCache при активации.
+- [ ] Дополнительная проверка внешних изменений произвольных CMake include-файлов и toolchain inputs. [Build Profiles Matrix](docs/build-profiles-matrix.md)
 - [x] Разрез `runner.lua` (1245 строк) на модули `runner/`: cmake, before, launch, targets, state, persist; публичный API сохранён
 - [x] Опечатка в `type` объясняется понятно: плагин пишет `Unknown configuration type: X` на значении поля (закреплено тестом). Схемные строки `jsonls` (`oneOf` по `const`) остаются: их текст задаёт `jsonls`, а `const` нужен для подсказок полей
 - [ ] Шаги (Into/Out) на remote-сессии проверены только для `lldb-server`, не для `gdbserver`
