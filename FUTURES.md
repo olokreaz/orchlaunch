@@ -1,7 +1,38 @@
-# OrchLauncher — реализованное / запланированное
+# OrchLaunch — реализованное / запланированное
 
-Коротко: фичи перечислены по модулям. Всё, что помечено как реализованное,
-покрыто тестами (unit + e2e), включая реальные сессии LLDB/GDB.
+Реализованные возможности и планы развития. Тестовое покрытие включает
+unit, интеграционные и e2e-тесты, в том числе реальные сессии LLDB/GDB.
+
+## Направление развития
+
+OrchLaunch развивается от Run/Debug Manager к **C/C++ Project Manager для Neovim**.
+Цель — управление CMake-проектом, сборкой, зависимостями, тестами, запуском,
+отладкой, индексацией и анализом производительности из Neovim.
+Основой остаются существующие JSON-конфигурации `.orch`, CMake presets/File API,
+toolchains, runner и интеграции с редактором.
+
+### Согласованные направления
+
+| № | Направление | Приоритет | Ожидаемый результат |
+| --- | --- | --- | --- |
+| 1 | CMake Cache Editor | P1 | Типизированные BOOL/STRING/PATH/FILEPATH, поиск, diff, откат черновика, применение и configure через UI. |
+| 2 | CTest Explorer | P1 | Список/дерево тестов, labels, фильтры, запуск выбранных тестов и история результатов. |
+| 3 | CMake Project View | P1 | Дерево CMake projects → targets → исходники → артефакты, переходы и действия над targets. |
+| 4 | LLVM Profiling | P2 | `-ftime-trace` (дорогие translation units, шаблоны, заголовки, оптимизации), LLVM coverage (`llvm-profdata`, `llvm-cov`), диагностика ASan/UBSan/TSan с `llvm-symbolizer`, интеграции clang-tidy/clang-format. |
+| 5 | Build Profiles Matrix | P1 | Матрица конфигураций, toolchains и архитектур, создание и безопасное переключение вариантов сборки. [План реализации и макеты UI](docs/build-profiles-matrix.md). |
+
+**Текущий фокус проектирования — пункт 5, Build Profiles Matrix.** Нумерация
+фиксирует согласованные направления. Общий профильный контекст из Matrix
+будет основой для Cache Editor, Project View, CTest и LLVM-интеграций.
+
+### Дальнейшее развитие
+
+- [ ] P2 CMake Trace / Profiling — время configure и дорогие операции CMake.
+- [ ] P2 C++ Profiling — perf, heaptrack, valgrind.
+- [ ] P2 SSH Toolchains — удалённая сборка и запуск.
+- [ ] P2 Cross-compilation — host/target toolchains, sysroot и окружения.
+- [ ] P3 CMake Graph — визуализация зависимостей между targets.
+- [ ] P3 Build History — длительность и результаты сборок, причины ошибок, сравнение запусков.
 
 ## Ядро (config/state/project)
 - [x] Создание `.orch/` проекта (`project.create`), поиск вверх по дереву (`project.locate`)
@@ -13,7 +44,7 @@
 - [x] Активная конфигурация в `stdpath("state")/orchlaunch/active.json` (не пишется в `.orch`)
 - [x] Брейкпоинты проекта: условия, логпоинты, персистентность в `.orch/breakpoints.json`
 - [x] CMake-профили (manual + preset-derived), миграция legacy `[cmake]` → профиль `Default`
-- [x] CRUD профилей, `active`, `enabled`, импорт пресетов (`sync_cmake_profiles`)
+- [x] CRUD профилей, `active`, импорт configure/build presets (`sync_cmake_profiles`)
 
 ## CMake (presets + File API + targets)
 - [x] Дискавери CMakePresets.json/User + `include`, `visible/resolve` с наследованием
@@ -23,6 +54,8 @@
 - [x] Построение spec'ов: `configure_spec`, `build_spec(target)`, `install_spec`, `test_spec`
 - [x] `source_dir()`/`binary_dir()`/`install_dir()` (учитывает configure preset + source_dir проекта)
 - [x] CMake File API: `prepare_file_api`, `read_targets`, `load_targets`, кеширование + fallback на последний reply при падении reconfigure
+- [x] File API toolchains и синхронизация compile commands для clangd, включая fallback через File API
+- [x] Хранение путей артефактов по configuration для multi-config codemodel
 - [x] `targets()`, `target(name)`, `find_target(name)` (ищет артефакт + файловый поиск)
 - [x] Автосоздание native run-конфигураций для всех таргетов из File API (executable, static/shared/module/object, custom) с `build` в before-launch по умолчанию; у не-executable `target` пуст, сохраняется `runtime` (`runner.sync_target_configurations`)
 
@@ -55,6 +88,11 @@
 - [x] Virtual text в `run_configurations.json` (резолв исполняемого файла)
 - [x] Панель отладчика делегируется nvim-dap-view / nvim-dap-ui (`:OrchLaunchDebugger`)
 
+## Dependency management
+- [x] Conan 2 и vcpkg: общий Dependency Workspace, поиск, редактирование manifest, версии, options/features, установка и граф зависимостей
+- [x] UI с NUI/native floats, preview и применение изменений, package-manager profiles и settings
+- [x] Привязка workspace к source directory активного CMake-профиля
+
 ## Команды
 - [x] `:OrchLaunch`, `:OrchLaunchCreateProject`, `:OrchLaunchReload`
 - [x] `:OrchLaunchSelect`, `:OrchLaunchRun`, `:OrchLaunchDebug`, `:OrchLaunchEdit`
@@ -73,7 +111,7 @@
 ## Меню и клавиши (`menu.lua`)
 - [x] Единое меню `setup_keymaps("<leader>o")`: запуск/отладка, выбор конфигураций, профилей и target, сборка, CTest, breakpoints, отладчик
 - [x] Статусная строка `statusline()` (конфигурация · профиль · target) для lualine
-- [x] Клавиши и подписи which-key в конфиге пользователя (`lua/plugins/project_spec.lua`); плагин сам клавиш не назначает
+- [x] Опциональное подключение клавиш через `setup_keymaps(prefix)` и statusline для lualine; плагин сам клавиш не назначает
 - [ ] Проверка подписей which-key и lualine в тесте (сейчас проверено вручную в живом Neovim)
 - [ ] Выбор клавиш и префикса через `opts`, а не захардкоженный `<leader>o`
 
@@ -83,8 +121,8 @@
 - [ ] Console: более детальная телеметрия, захват вывода в буфер/log
 - [ ] UI: автотесты на фокус и edge-cases пустых списков
 - [ ] Документация: troubleshooting sshfs/permissions
-- [ ] Поддержка package/workflow пресетов (сейчас импортятся configure/build/test)
-- [ ] Улучшения target discovery: кэширование по mtime build dir, инвалидация
+- [ ] Операции package/workflow presets и их импорт в UI (discovery/resolution уже учитывает эти виды; импорт профилей — configure/build, `test_preset` поддерживается в настройках)
+- [ ] Улучшения target discovery: идентификация и инвалидация кеша по контексту и свежести File API/cache. [Build Profiles Matrix, M1–M2](docs/build-profiles-matrix.md)
 - [x] Разрез `runner.lua` (1245 строк) на модули `runner/`: cmake, before, launch, targets, state, persist; публичный API сохранён
 - [x] Опечатка в `type` объясняется понятно: плагин пишет `Unknown configuration type: X` на значении поля (закреплено тестом). Схемные строки `jsonls` (`oneOf` по `const`) остаются: их текст задаёт `jsonls`, а `const` нужен для подсказок полей
 - [ ] Шаги (Into/Out) на remote-сессии проверены только для `lldb-server`, не для `gdbserver`

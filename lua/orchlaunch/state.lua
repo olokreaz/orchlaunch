@@ -441,47 +441,22 @@ function M.orch_dir()
     return M.get().orch_dir
 end
 
---- Guards lazy CMake directory macros against recursion: `cmake.binary_dir()`
---- itself resolves `build_dir` through this context, so a `build_dir` that
---- mentions `${buildDir}` would otherwise loop forever.
----@param fn fun(): string
----@return fun(): string
-local function guarded(fn)
-    local busy = false
-    return function()
-        if busy then return "" end
-        busy = true
-        local ok, result = pcall(fn)
-        busy = false
-        if not ok then error(result, 0) end
-        return result or ""
-    end
-end
-
 --- Resolution context used by `config` path/variable helpers.
----
---- `scope` (optional) ties `${target}` / `${targetPath}` to one configuration:
---- pass `{ target = cfg.target }` from a run configuration.
+--- `scope` ties target macros to one run configuration. Artifact lookup stays
+--- lazy because path resolution is also used during target discovery.
 ---@param scope? { target?: string, target_name?: string, vars?: table<string,string> }
 ---@return OrchResolveContext
 function M.context(scope)
     local cmake = require("orchlaunch.cmake")
+    local context = cmake.resolve_profile().variables
     local target = scope and scope.target or nil
-    local settings = M.cmake_settings() or {}
-    return {
-        workspace = M.root(),
-        orch_dir = M.orch_dir(),
-        build_dir = guarded(function() return cmake.binary_dir() end),
-        source_dir = guarded(function() return cmake.source_dir() end),
-        build_type = settings.build_type or "",
-        toolchain = (cmake.toolchain() or {}).name or "",
-        target = target,
-        target_name = scope and (scope.target_name or scope.target) or nil,
-        vars = scope and scope.vars or nil,
-        target_path = guarded(function()
-            return target and cmake.find_target(target) or ""
-        end),
-    }
+    context.target = target
+    context.target_name = scope and (scope.target_name or target) or nil
+    context.vars = scope and scope.vars or nil
+    context.target_path = function()
+        return target and cmake.find_target(target) or ""
+    end
+    return context
 end
 
 -- ============================================================================

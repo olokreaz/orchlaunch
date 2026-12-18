@@ -8,6 +8,9 @@ A CLion-style **Run/Debug configuration** system for Neovim: named run
 configurations, toolchains, external tools, CMake profiles/presets and CMake
 target discovery — driven from JSON files inside a `.orch` project.
 
+Development roadmap: [C/C++ Project Manager](FUTURES.md) and
+[Build Profiles Matrix design](docs/build-profiles-matrix.md).
+
 ```
 :OrchLaunch
 ┌ Run / Debug Configurations ──────────────────────────────────────────────┐

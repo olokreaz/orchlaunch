@@ -5,10 +5,10 @@
 -- targets to executables. Programs and arguments are always kept separate.
 
 local config = require("orchlaunch.config")
-local presets = require("orchlaunch.presets")
 local process = require("orchlaunch.process")
 local state = require("orchlaunch.state")
 local terminal = require("orchlaunch.terminal")
+local profile_context = require("orchlaunch.profile_context")
 
 local M = {}
 
@@ -20,39 +20,25 @@ local FILE_API_CLIENT = "client-orchlaunch"
 -- Settings helpers
 -- ============================================================================
 
----@return OrchCMakeSettings
-local function settings()
-    return state.cmake_settings() or {}
+--- Resolve any profile without changing the project's active selection.
+M.resolve_profile = profile_context.resolve
+
+function M.toolchain(ctx)
+    return (ctx or M.resolve_profile()).toolchain
 end
 
---- The toolchain to build with: the configured one, else the first defined.
----@return OrchToolchain?
-function M.toolchain()
-    local configured = settings().toolchain
-    if configured and configured ~= "" then
-        local toolchain = state.toolchain(configured)
-        if toolchain then
-            return toolchain
-        end
-    end
-
-    return state.toolchains().toolchains[1]
-end
-
---- Resolves the CTest executable from the active profile/toolchain, falling
---- back to the `ctest` next to a configured CMake binary and then to `PATH`.
----@return string
-function M.ctest_program()
-    local opts = settings()
+function M.ctest_program(ctx)
+    ctx = ctx or M.resolve_profile()
+    local opts = ctx.profile
     local configured = opts.ctest
     if (configured == nil or configured == "") and type(opts.definitions) == "table" then
         configured = opts.definitions.CMAKE_CTEST_COMMAND
     end
     if type(configured) == "string" and configured ~= "" then
-        return state.resolve_tool(configured) or configured
+        return config.resolve_tool(configured, ctx.variables) or configured
     end
 
-    local cmake_program = M.cmake_program()
+    local cmake_program = M.cmake_program(ctx)
     if config.is_absolute(cmake_program) or cmake_program:find("[/\\]") then
         local sibling = vim.fs.joinpath(vim.fs.dirname(cmake_program), "ctest")
         if vim.fn.executable(sibling) == 1 then
@@ -62,87 +48,34 @@ function M.ctest_program()
     return "ctest"
 end
 
----@return string
-function M.cmake_program()
-    local toolchain = M.toolchain()
+function M.cmake_program(ctx)
+    ctx = ctx or M.resolve_profile()
+    local toolchain = ctx.toolchain
     if toolchain and toolchain.cmake and toolchain.cmake ~= "" then
-        return state.resolve_tool(toolchain.cmake) or "cmake"
+        return config.resolve_tool(toolchain.cmake, ctx.variables) or "cmake"
     end
     return "cmake"
 end
 
----@param kind string
----@return string?
-function M.preset_name(kind)
-    local name = settings()[kind .. "_preset"]
-    if name == nil or name == "" then
-        return nil
-    end
-    return name
+function M.preset_name(kind, ctx)
+    local name = (ctx and ctx.profile or state.cmake_settings())[kind .. "_preset"]
+    return name ~= "" and name or nil
 end
 
----@param kind string
----@return table?
-function M.resolved(kind)
-    local discovered = state.presets()
-    local name = M.preset_name(kind)
-    if not discovered or not name then
-        return nil
-    end
-    return presets.resolve(discovered, kind, name)
+function M.resolved(kind, ctx)
+    return (ctx or M.resolve_profile()).presets[kind]
 end
 
--- ============================================================================
--- Directories
--- ============================================================================
-
----@return string
-function M.source_dir()
-    return state.cmake_source_dir()
+function M.source_dir(ctx)
+    return ctx and ctx.source_dir or state.cmake_source_dir()
 end
 
----@param preset table?
----@param name? string
----@return table
-local function preset_context(preset, name)
-    local source = M.source_dir()
-    local env = vim.fn.environ()
-
-    return {
-        source_dir = source,
-        source_parent_dir = vim.fs.dirname(source),
-        source_dir_name = vim.fs.basename(source),
-        file_dir = (preset and preset._file_dir) or source,
-        preset_name = name,
-        host_system_name = (vim.uv.os_uname().sysname),
-        env = env,
-        penv = env,
-    }
+function M.binary_dir(ctx)
+    return (ctx or M.resolve_profile()).binary_dir
 end
 
---- The build directory: the configure preset's `binaryDir`, else the manual
---- `build_dir`, else `<source>/build`.
----@return string
-function M.binary_dir()
-    local name = M.preset_name("configure")
-    local resolved = M.resolved("configure")
-
-    if resolved and type(resolved.binaryDir) == "string" and resolved.binaryDir ~= "" then
-        local expanded = presets.expand(resolved.binaryDir, preset_context(resolved, name))
-        if type(expanded) == "string" then
-            if not config.is_absolute(expanded) then
-                expanded = vim.fs.joinpath(M.source_dir(), expanded)
-            end
-            return vim.fs.normalize(expanded)
-        end
-    end
-
-    return state.resolve_path(settings().build_dir) or vim.fs.joinpath(M.source_dir(), "build")
-end
-
----@return string?
-function M.install_dir()
-    return state.resolve_path(settings().install_dir)
+function M.install_dir(ctx)
+    return (ctx or M.resolve_profile()).install_dir
 end
 
 -- ============================================================================
@@ -169,78 +102,16 @@ local function spec_from(argv, cwd, env)
     }
 end
 
---- Environment contributed by the active toolchain (resolved like any other
---- environment block).
----@return OrchEnvironment
-function M.toolchain_environment()
-    local toolchain = M.toolchain()
-    return state.resolve_environment(toolchain and toolchain.environment or {})
+--- Environment contributed by the profile's toolchain.
+function M.toolchain_environment(ctx)
+    ctx = ctx or M.resolve_profile()
+    return config.resolve_environment(ctx.toolchain and ctx.toolchain.environment or {}, ctx.variables)
 end
 
---- Environment contributed by the active CMake profile. Launch configurations
---- need it too, not just the CMake subprocesses.
----@return OrchEnvironment
-function M.profile_environment()
-    return state.resolve_environment(settings().environment or {})
-end
-
---- @param resolved table?
---- @return OrchEnvironment
-local function preset_environment(resolved)
-    local out = {}
-    for key, value in pairs(M.toolchain_environment()) do
-        out[key] = tostring(value)
-    end
-    for key, value in pairs(settings().environment or {}) do
-        out[key] = tostring(value)
-    end
-
-    if resolved and type(resolved.environment) == "table" then
-        local parent_env = vim.fn.environ()
-        local ctx = preset_context(resolved, M.preset_name("configure"))
-        local environment = resolved.environment
-        local cache, resolving = {}, {}
-
-        local resolve
-        resolve = function(key)
-            if cache[key] ~= nil then
-                return cache[key]
-            end
-            if resolving[key] then
-                -- CMake rejects cyclic preset environment references. Avoid
-                -- recursing forever if the user selects such a preset anyway.
-                return ""
-            end
-
-            local value = environment[key]
-            if value == nil then
-                return parent_env[key]
-            end
-
-            resolving[key] = true
-            local expand_ctx = vim.tbl_extend("force", {}, ctx, {
-                env = setmetatable({}, {
-                    __index = function(_, name)
-                        if environment[name] ~= nil then
-                            return resolve(name)
-                        end
-                        return parent_env[name]
-                    end,
-                }),
-                penv = parent_env,
-            })
-            local expanded = presets.expand(tostring(value), expand_ctx)
-            resolving[key] = nil
-            cache[key] = expanded
-            return expanded
-        end
-
-        for key in pairs(environment) do
-            out[key] = resolve(key)
-        end
-    end
-
-    return state.resolve_environment(out)
+--- Environment contributed by the profile, also used by Run/Debug.
+function M.profile_environment(ctx)
+    ctx = ctx or M.resolve_profile()
+    return config.resolve_environment(ctx.profile.environment or {}, ctx.variables)
 end
 
 --- @param defined table<string, string>
@@ -264,25 +135,26 @@ end
 -- ============================================================================
 
 ---@return OrchProcessSpec
-function M.configure_spec()
-    local opts = settings()
-    local name = M.preset_name("configure")
-    local resolved = M.resolved("configure")
-    local argv = { M.cmake_program() }
+function M.configure_spec(ctx)
+    ctx = ctx or M.resolve_profile()
+    local opts = ctx.profile
+    local name = M.preset_name("configure", ctx)
+    local resolved = ctx.presets.configure
+    local argv = { M.cmake_program(ctx) }
 
     if name and resolved then
         argv[#argv + 1] = "--preset"
         argv[#argv + 1] = name
-        for _, arg in ipairs(presets.toolchain_args(resolved, M.toolchain(), state.resolve_tool, state.resolve_path)) do
+        for _, arg in ipairs(ctx.toolchain_args) do
             argv[#argv + 1] = arg
         end
     else
         argv[#argv + 1] = "-S"
-        argv[#argv + 1] = M.source_dir()
+        argv[#argv + 1] = ctx.source_dir
         argv[#argv + 1] = "-B"
-        argv[#argv + 1] = M.binary_dir()
+        argv[#argv + 1] = ctx.binary_dir
 
-        for _, arg in ipairs(presets.toolchain_args(nil, M.toolchain(), state.resolve_tool, state.resolve_path)) do
+        for _, arg in ipairs(ctx.toolchain_args) do
             argv[#argv + 1] = arg
         end
         if opts.generator and opts.generator ~= "" then
@@ -297,11 +169,11 @@ function M.configure_spec()
         end
     end
 
-    for _, arg in ipairs(state.resolve_list(opts.configure_args)) do
+    for _, arg in ipairs(config.resolve_list(opts.configure_args, ctx.variables)) do
         argv[#argv + 1] = arg
     end
 
-    return spec_from(argv, M.source_dir(), preset_environment(resolved))
+    return spec_from(argv, ctx.source_dir, ctx.environments.configure)
 end
 
 -- ============================================================================
@@ -310,10 +182,11 @@ end
 
 ---@param target? string
 ---@return OrchProcessSpec
-function M.build_spec(target)
-    local opts = settings()
-    local name = M.preset_name("build")
-    local argv = { M.cmake_program() }
+function M.build_spec(target, ctx)
+    ctx = ctx or M.resolve_profile()
+    local opts = ctx.profile
+    local name = M.preset_name("build", ctx)
+    local argv = { M.cmake_program(ctx) }
 
     if name then
         argv[#argv + 1] = "--build"
@@ -321,11 +194,11 @@ function M.build_spec(target)
         argv[#argv + 1] = name
     else
         argv[#argv + 1] = "--build"
-        argv[#argv + 1] = M.binary_dir()
-        if opts.build_type and opts.build_type ~= "" then
-            argv[#argv + 1] = "--config"
-            argv[#argv + 1] = opts.build_type
-        end
+        argv[#argv + 1] = ctx.binary_dir
+    end
+    if ctx.configuration and ctx.configuration ~= "" and not (ctx.presets.build and ctx.presets.build.configuration) then
+        argv[#argv + 1] = "--config"
+        argv[#argv + 1] = ctx.configuration
     end
 
     if target and target ~= "" then
@@ -333,11 +206,11 @@ function M.build_spec(target)
         argv[#argv + 1] = target
     end
 
-    for _, arg in ipairs(state.resolve_list(opts.build_args)) do
+    for _, arg in ipairs(config.resolve_list(opts.build_args, ctx.variables)) do
         argv[#argv + 1] = arg
     end
 
-    return spec_from(argv, M.source_dir(), preset_environment(M.resolved("configure")))
+    return spec_from(argv, ctx.source_dir, ctx.environments.build)
 end
 
 -- ============================================================================
@@ -345,26 +218,27 @@ end
 -- ============================================================================
 
 ---@return OrchProcessSpec
-function M.install_spec()
-    local opts = settings()
-    local argv = { M.cmake_program(), "--install", M.binary_dir() }
+function M.install_spec(ctx)
+    ctx = ctx or M.resolve_profile()
+    local opts = ctx.profile
+    local argv = { M.cmake_program(ctx), "--install", ctx.binary_dir }
 
-    if opts.build_type and opts.build_type ~= "" then
+    if ctx.configuration and ctx.configuration ~= "" then
         argv[#argv + 1] = "--config"
-        argv[#argv + 1] = opts.build_type
+        argv[#argv + 1] = ctx.configuration
     end
 
-    local install_dir = M.install_dir()
+    local install_dir = ctx.install_dir
     if install_dir then
         argv[#argv + 1] = "--prefix"
         argv[#argv + 1] = install_dir
     end
 
-    for _, arg in ipairs(state.resolve_list(opts.install_args)) do
+    for _, arg in ipairs(config.resolve_list(opts.install_args, ctx.variables)) do
         argv[#argv + 1] = arg
     end
 
-    return spec_from(argv, M.source_dir(), preset_environment(M.resolved("configure")))
+    return spec_from(argv, ctx.source_dir, ctx.environments.configure)
 end
 
 -- ============================================================================
@@ -372,24 +246,24 @@ end
 -- ============================================================================
 
 ---@return OrchProcessSpec
-function M.test_spec()
-    local opts = settings()
-    local name = M.preset_name("test")
+function M.test_spec(ctx)
+    ctx = ctx or M.resolve_profile()
+    local name = M.preset_name("test", ctx)
     local argv
 
     if name then
-        argv = { M.ctest_program(), "--preset", name }
+        argv = { M.ctest_program(ctx), "--preset", name }
     else
-        argv = { M.ctest_program(), "--test-dir", M.binary_dir() }
-        if opts.build_type and opts.build_type ~= "" then
-            argv[#argv + 1] = "-C"
-            argv[#argv + 1] = opts.build_type
-        end
+        argv = { M.ctest_program(ctx), "--test-dir", ctx.binary_dir }
+    end
+    if ctx.configuration and ctx.configuration ~= "" and not (ctx.presets.test and ctx.presets.test.configuration) then
+        argv[#argv + 1] = "-C"
+        argv[#argv + 1] = ctx.configuration
     end
 
     -- ctest resolves presets from the working directory, and presets live in
     -- the source directory; `--test-dir` (non-preset mode) points at the build.
-    return spec_from(argv, M.source_dir(), preset_environment(M.resolved("test")))
+    return spec_from(argv, ctx.source_dir, ctx.environments.test)
 end
 
 -- ============================================================================
@@ -1183,9 +1057,18 @@ function M.find_target(target)
     local known = M.target(target)
     if known then
         local artifact = known.artifact
-        local build_type = settings().build_type
-        if type(known.artifacts) == "table" and type(build_type) == "string" then
-            artifact = known.artifacts[build_type] or artifact
+        local ctx = M.resolve_profile()
+        local build_type = ctx.configuration
+        if type(known.artifacts) == "table" and next(known.artifacts) and build_type and build_type ~= "" then
+            artifact = known.artifacts[build_type] or known.artifacts[""]
+            -- A known artifact for another configuration is never a valid
+            -- fallback, even if it is the only one already built.
+            if not artifact then
+                return nil
+            end
+            if vim.tbl_count(known.artifacts) > 1 and vim.fn.filereadable(artifact) == 0 then
+                return nil
+            end
         end
         if type(artifact) == "string" and vim.fn.filereadable(artifact) == 1 then
             return artifact
