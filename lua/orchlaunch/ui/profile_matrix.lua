@@ -199,7 +199,8 @@ function M.open()
             lines[#lines + 1] = "No matching profiles. Press a to create a profile."
         end
         lines[#lines + 1] = ""
-        lines[#lines + 1] = "Enter Activate   c Configure   b Build   t Test   e Edit"
+        lines[#lines + 1] =
+            "Enter Activate   c Configure   b Build   t Test   e Edit   a Add   m Generate   y Clone   d Remove   i Import"
         lines[#lines + 1] = "h/j/k/l Navigate  / Search  s Source  Tab Details  R Refresh  q Close"
         vim.bo[buf].modifiable = true
         api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -242,11 +243,78 @@ function M.open()
         choose(cell, callback)
     end
     self.selected = selected
+    local function generate(single)
+        local row, column = selected()
+        local opts = { source = self.source or (row and row.source) or state.cmake_source_dir() }
+        if single and row then
+            opts.toolchains = { row.toolchain }
+            opts.configurations = { column }
+            opts.generator = row.generator ~= "Auto" and row.generator or "Ninja"
+        end
+        require("orchlaunch.ui.profile_generation").open(opts, function()
+            self.render(true)
+        end)
+    end
     map("<CR>", function()
+        local _, _, cell = selected()
+        if not cell or #cell == 0 then
+            generate(true)
+            return
+        end
         self.choose(function(item)
             profiles.select(item.name)
             self.render(true)
         end)
+    end)
+    map("m", function()
+        generate(false)
+    end)
+    map("y", function()
+        self.choose(function(item)
+            require("orchlaunch.ui.profile_generation").open({}, function()
+                self.render(true)
+            end, model.clone(item.name))
+        end)
+    end)
+    map("d", function()
+        self.choose(function(item)
+            picker.select({ "Remove profile", "Cancel" }, { prompt = "Remove " .. item.name .. "?" }, function(choice)
+                if choice ~= "Remove profile" then
+                    return
+                end
+                local function remove(replacement)
+                    local ok, err = model.remove(item.name, replacement)
+                    if not ok then
+                        vim.notify(err, vim.log.levels.ERROR)
+                    else
+                        self.render(true)
+                    end
+                end
+                if item.active and #state.cmake_profiles() > 1 then
+                    local names = {}
+                    for _, profile in ipairs(state.cmake_profiles()) do
+                        if profile.name ~= item.name then
+                            names[#names + 1] = profile.name
+                        end
+                    end
+                    picker.select(names, { prompt = "Select new active profile" }, function(name)
+                        if name then
+                            remove(name)
+                        end
+                    end)
+                else
+                    remove()
+                end
+            end)
+        end)
+    end)
+    map("i", function()
+        local added, err = model.import(self.source or state.cmake_source_dir())
+        if not added then
+            vim.notify(err, vim.log.levels.ERROR)
+        else
+            self.render(true)
+        end
     end)
     map("e", function()
         self.choose(function(item)
@@ -255,8 +323,7 @@ function M.open()
         end)
     end)
     map("a", function()
-        self.close()
-        vim.cmd.OrchLaunchNew("cmake_profile")
+        generate(true)
     end)
     local function action(command)
         self.choose(function(item)

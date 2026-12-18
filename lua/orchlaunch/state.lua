@@ -653,9 +653,10 @@ end
 --- their `name`. The `configure_preset`/`build_preset` keys always store the
 --- real preset names, so a profile name may differ from the preset it points at.
 ---@return integer added Number of profiles created.
-function M.sync_cmake_profiles()
+function M.sync_cmake_profiles(source_dir)
     local presets = require("orchlaunch.presets")
-    local source_dir = M.cmake_source_dir()
+    local explicit_source = source_dir ~= nil
+    source_dir = source_dir or M.cmake_source_dir()
     local root = M.root()
     local relative = source_dir == root and "." or nil
     local prefix = root:gsub("/+$", "") .. "/"
@@ -663,7 +664,7 @@ function M.sync_cmake_profiles()
         relative = source_dir:sub(#prefix + 1)
     end
     local profile_source = relative and vim.fs.joinpath("${workspace}", relative) or source_dir
-    local discovered = M.refresh_presets()
+    local discovered = explicit_source and presets.discover(source_dir) or M.refresh_presets()
     if not discovered then
         return 0
     end
@@ -1043,6 +1044,26 @@ function M.save()
     end
 
     last_reported_error = nil
+    return true
+end
+
+--- Persist only the CMake document for profile-management transactions.
+--- Keep the same optimistic disk check as the general save operation.
+function M.save_cmake()
+    local current = M.get()
+    local path = current.paths.cmake_settings
+    if current.last_seen[path] ~= read_disk(path) then
+        local err = path .. " changed on disk; reload the project before saving"
+        M.report_error(err)
+        return false, err
+    end
+    local document = config.with_schema_ref(path, build_documents(current)[path])
+    if not semantically_equal(current.last_seen[path], document) then
+        local ok, err = config.save(path, document)
+        if not ok then M.report_error(err); return false, err end
+        current.last_seen[path] = config.stringify(document)
+    end
+    current.documents[path] = document
     return true
 end
 
