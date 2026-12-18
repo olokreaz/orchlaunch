@@ -5,6 +5,7 @@
 -- `orchlaunch.runner`, so existing callers are unchanged.
 
 local cmake = require("orchlaunch.cmake")
+local profiles = require("orchlaunch.profiles")
 local integrations = require("orchlaunch.integrations")
 local notify = require("orchlaunch.notify").notify
 local process = require("orchlaunch.process")
@@ -92,8 +93,8 @@ local function start_async(spec, label, on_done)
             return
         end
         finished = true
-        run_state.clear_if(job)
         vim.schedule(function()
+            run_state.clear_if(job)
             on_done(result)
         end)
     end
@@ -159,21 +160,33 @@ function M.cancel()
     return ok
 end
 
+local function prepare_configure(ctx)
+    local status, errors = profiles.inspect(ctx)
+    if status == "Conflict" or status == "Unavailable" then
+        notify(table.concat(errors, "\n"), ERROR)
+        return false
+    end
+    cmake.prepare_file_api(ctx.binary_dir)
+    return true
+end
+
 --- Configures (and optionally builds/installs) the project before launch.
 ---@param step "build" | "install"
 ---@param target? string
 ---@return boolean
-local function run_cmake_step(step, target)
-    if not run_cmake_spec("configure", cmake.configure_spec()) then
+local function run_cmake_step(step, target, ctx)
+    ctx = ctx or cmake.resolve_profile()
+    if not prepare_configure(ctx) then return false end
+    if not run_cmake_spec("configure", cmake.configure_spec(ctx)) then
         return false
     end
 
-    if not run_cmake_spec("build", cmake.build_spec(target)) then
+    if not run_cmake_spec("build", cmake.build_spec(target, ctx)) then
         return false
     end
 
     if step == "install" then
-        if not run_cmake_spec("install", cmake.install_spec()) then
+        if not run_cmake_spec("install", cmake.install_spec(ctx)) then
             return false
         end
     end
@@ -185,18 +198,28 @@ end
 ---@param step "build" | "install"
 ---@param target? string
 ---@param on_done fun(ok: boolean)
-local function run_cmake_step_async(step, target, on_done)
-    run_cmake_spec_async("configure", cmake.configure_spec(), function(ok)
-        if not ok then
+local function run_cmake_step_async(step, target, on_done, ctx)
+    ctx = ctx or cmake.resolve_profile()
+    if not prepare_configure(ctx) then
+        on_done(false)
+        return
+    end
+    run_cmake_spec_async("configure", cmake.configure_spec(ctx), function(ok)
+        if not ok or not profiles.current(ctx) then
             on_done(false)
             return
         end
-        run_cmake_spec_async("build", cmake.build_spec(target), function(built)
+        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
+        run_cmake_spec_async("build", cmake.build_spec(target, ctx), function(built)
+            if not profiles.current(ctx) then
+                on_done(false)
+                return
+            end
             if not built or step ~= "install" then
                 on_done(built)
                 return
             end
-            run_cmake_spec_async("install", cmake.install_spec(), on_done)
+            run_cmake_spec_async("install", cmake.install_spec(ctx), on_done)
         end)
     end)
 end
@@ -204,7 +227,9 @@ end
 --- Runs only the CMake configure step.
 ---@return boolean
 function M.configure()
-    local ok = run_cmake_spec("configure", cmake.configure_spec())
+    local ctx = cmake.resolve_profile()
+    if not prepare_configure(ctx) then return false end
+    local ok = run_cmake_spec("configure", cmake.configure_spec(ctx))
     if ok then
         notify("CMake configure finished")
     end
@@ -261,13 +286,15 @@ end
 --- Configure, build and run the project's CTest suite.
 ---@return boolean
 function M.test()
-    if not run_cmake_spec("configure", cmake.configure_spec()) then
+    local ctx = cmake.resolve_profile()
+    if not prepare_configure(ctx) then return false end
+    if not run_cmake_spec("configure", cmake.configure_spec(ctx)) then
         return false
     end
-    if not run_cmake_spec("build", cmake.build_spec()) then
+    if not run_cmake_spec("build", cmake.build_spec(nil, ctx)) then
         return false
     end
-    if not run_cmake_spec("test", cmake.test_spec()) then
+    if not run_cmake_spec("test", cmake.test_spec(ctx)) then
         return false
     end
     notify("tests finished")
@@ -277,7 +304,13 @@ end
 --- @param cb? fun(ok: boolean)
 --- @return boolean ok
 function M.configure_async(cb)
-    run_cmake_spec_async("configure", cmake.configure_spec(), function(ok)
+    local ctx = cmake.resolve_profile()
+    if not prepare_configure(ctx) then
+        if cb then cb(false) end
+        return false
+    end
+    run_cmake_spec_async("configure", cmake.configure_spec(ctx), function(ok)
+        ok = ok and profiles.current(ctx)
         if ok then
             notify("CMake configure finished")
             -- Configure regenerates the File API replies; let integrations
@@ -324,8 +357,9 @@ end
 --- @param cb? fun(ok: boolean)
 --- @return boolean ok
 function M.rebuild_async(target, cb)
-    run_cmake_spec_async("clean", cmake.build_spec("clean"), function(cleaned)
-        if not cleaned then
+    local ctx = cmake.resolve_profile()
+    run_cmake_spec_async("clean", cmake.build_spec("clean", ctx), function(cleaned)
+        if not cleaned or not profiles.current(ctx) then
             if cb then
                 cb(false)
             end
@@ -338,7 +372,7 @@ function M.rebuild_async(target, cb)
             if cb then
                 cb(ok)
             end
-        end)
+        end, ctx)
     end)
     return true
 end
@@ -361,21 +395,28 @@ end
 --- @param cb? fun(ok: boolean)
 --- @return boolean ok
 function M.test_async(cb)
-    run_cmake_spec_async("configure", cmake.configure_spec(), function(configured)
-        if not configured then
+    local ctx = cmake.resolve_profile()
+    if not prepare_configure(ctx) then
+        if cb then cb(false) end
+        return false
+    end
+    run_cmake_spec_async("configure", cmake.configure_spec(ctx), function(configured)
+        if not configured or not profiles.current(ctx) then
             if cb then
                 cb(false)
             end
             return
         end
-        run_cmake_spec_async("build", cmake.build_spec(), function(built)
-            if not built then
+        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchCMakeSynced", modeline = false })
+        run_cmake_spec_async("build", cmake.build_spec(nil, ctx), function(built)
+            if not built or not profiles.current(ctx) then
                 if cb then
                     cb(false)
                 end
                 return
             end
-            run_cmake_spec_async("test", cmake.test_spec(), function(ok)
+            run_cmake_spec_async("test", cmake.test_spec(ctx), function(ok)
+                ok = ok and profiles.current(ctx)
                 if ok then
                     notify("tests finished")
                 end

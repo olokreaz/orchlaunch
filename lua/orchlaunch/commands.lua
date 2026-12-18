@@ -657,14 +657,7 @@ function M.register()
             kind = kind,
             prompt = "Activate which CMake profile?",
             on_select = function(p)
-                local state = require("orchlaunch.state")
-                local ok, err = pcall(state.set_active_cmake_profile, p.name)
-                if not ok then
-                    notify(tostring(err):gsub("^%[orchlaunch%]%s*", ""), ERROR)
-                    return
-                end
-                state.save()
-                notify(("active CMake profile: %s"):format(p.name))
+                require("orchlaunch.profiles").select(p.name)
             end,
         })
     end, {
@@ -685,9 +678,7 @@ function M.register()
                 local source = state.cmake_source_dir()
                 for _, profile in ipairs(state.cmake_profiles()) do
                     if profile[key] == p.name and state.cmake_source_dir(profile) == source then
-                        state.set_active_cmake_profile(profile.name)
-                        state.save()
-                        notify(("active CMake profile: %s (%s preset %s)"):format(profile.name, kind, p.name))
+                        require("orchlaunch.profiles").select(profile.name)
                         return
                     end
                 end

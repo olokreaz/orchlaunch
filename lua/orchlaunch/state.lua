@@ -598,7 +598,12 @@ function M.set_active_cmake_profile(name)
         assert(find_by_name(doc.profiles, name), ("[orchlaunch] CMake profile not found: %s"):format(name))
     end
     doc.active = name
-    M.get().runtime.presets = nil
+    local runtime = M.get().runtime
+    runtime.presets = nil
+    runtime.cmake_targets = nil
+    runtime.cmake_source_dir = nil
+    runtime.cmake_binary_dir = nil
+    runtime.cmake_reply_stamp = nil
     return M.cmake_settings()
 end
 

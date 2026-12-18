@@ -51,9 +51,7 @@ local function switch_profile(back)
             if profile.name == previous then
                 return back()
             end
-            state.set_active_cmake_profile(profile.name)
-            if not state.save() then
-                state.set_active_cmake_profile(previous)
+            if not require("orchlaunch.profiles").select(profile.name) then
                 return back()
             end
             M.open()

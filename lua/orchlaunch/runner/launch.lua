@@ -280,6 +280,7 @@ open_terminal = function(spec, console)
         return
     end
 
+    run_state.track_terminal(channel)
     if console.clear_on_start ~= false then
         vim.api.nvim_buf_call(buf, function()
             vim.cmd("clear")

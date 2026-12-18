@@ -203,8 +203,14 @@ local function run_before_async(before, scope, on_done)
     local win = window.new((scope and scope.target_name) or "run")
     local before_log = before and before.log
     local index = 0
+    local cmake = require("orchlaunch.cmake")
+    local ctx = cmake.resolve_profile()
 
     local function next_item()
+        if not require("orchlaunch.profiles").current(ctx) then
+            on_done(false)
+            return
+        end
         index = index + 1
         local item = items[index]
         if item == nil then

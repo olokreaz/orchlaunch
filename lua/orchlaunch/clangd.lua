@@ -180,9 +180,8 @@ function M.start_config(changes)
         end
     end
 
-    base.init_options = vim.tbl_deep_extend("force", vim.deepcopy(base.init_options or {}), {
-        compilationDatabaseChanges = changes,
-    })
+    base.init_options = vim.deepcopy(base.init_options or {})
+    base.init_options.compilationDatabaseChanges = changes
     return base
 end
 
@@ -224,8 +223,12 @@ function M.restart(opts)
 
     local changes = cmake.read_compile_commands()
     if not changes or next(changes) == nil then
-        notify("no CMake compile commands found; run :OrchLaunchLoadCMake to configure the project first", WARN)
-        return false
+        if last_binary_dir and last_binary_dir ~= cmake.binary_dir() then
+            changes = vim.empty_dict()
+        else
+            notify("no CMake compile commands found; run :OrchLaunchLoadCMake to configure the project first", WARN)
+            return false
+        end
     end
 
     local hash = hash_changes(changes)

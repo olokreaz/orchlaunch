@@ -410,6 +410,21 @@ local function current_codemodel(codemodel)
         == (vim.uv.fs_realpath(current) or vim.fs.normalize(current))
 end
 
+local function reply_stamp(binary_dir)
+    local index = newest_file(vim.fs.joinpath(binary_dir, ".cmake", "api", "v1", "reply", "index-*.json"))
+    if not index then return "" end
+    local stat = vim.uv.fs_stat(index)
+    if not stat then return "" end
+    return index .. ":" .. stat.mtime.sec .. ":" .. stat.mtime.nsec .. ":" .. stat.size
+end
+
+local function cache_targets(targets, binary_dir)
+    state.set_runtime("cmake_targets", targets)
+    state.set_runtime("cmake_source_dir", M.source_dir())
+    state.set_runtime("cmake_binary_dir", binary_dir)
+    state.set_runtime("cmake_reply_stamp", reply_stamp(binary_dir))
+end
+
 --- Reads targets from the last File API codemodel reply.
 ---
 --- Returns nil when no reply is available (the project was never configured
@@ -517,9 +532,7 @@ function M.load_targets()
         -- available when a reconfigure fails (e.g. a missing toolchain).
         local cached = M.read_targets()
         if cached and #cached > 0 then
-            state.set_runtime("cmake_targets", cached)
-            state.set_runtime("cmake_source_dir", M.source_dir())
-            state.set_runtime("cmake_binary_dir", binary_dir)
+            cache_targets(cached, binary_dir)
             return cached, result
         end
 
@@ -527,9 +540,7 @@ function M.load_targets()
     end
 
     local targets = M.read_targets() or {}
-    state.set_runtime("cmake_targets", targets)
-    state.set_runtime("cmake_source_dir", M.source_dir())
-    state.set_runtime("cmake_binary_dir", binary_dir)
+    cache_targets(targets, binary_dir)
 
     return targets
 end
@@ -542,6 +553,7 @@ end
 ---@return vim.SystemObj? job
 function M.load_targets_async(on_done)
     local project = state.get()
+    local ctx = M.resolve_profile()
     local profile = state.active_cmake_profile()
     local source_dir = M.source_dir()
     local binary_dir = M.binary_dir()
@@ -549,16 +561,15 @@ function M.load_targets_async(on_done)
 
     local function finish(result)
         if not state.is_loaded() or state.get() ~= project or state.active_cmake_profile() ~= profile
-            or M.source_dir() ~= source_dir or M.binary_dir() ~= binary_dir then
+            or M.source_dir() ~= source_dir or M.binary_dir() ~= binary_dir
+            or not require("orchlaunch.profiles").current(ctx) then
             on_done(nil, { code = -1, stdout = "", stderr = "CMake profile changed while configure was running" })
             return
         end
         if not process.succeeded(result) then
             local cached = M.read_targets()
             if cached and #cached > 0 then
-                state.set_runtime("cmake_targets", cached)
-                state.set_runtime("cmake_source_dir", M.source_dir())
-                state.set_runtime("cmake_binary_dir", binary_dir)
+                cache_targets(cached, binary_dir)
                 on_done(cached, result)
                 return
             end
@@ -568,9 +579,7 @@ function M.load_targets_async(on_done)
         end
 
         local targets = M.read_targets() or {}
-        state.set_runtime("cmake_targets", targets)
-        state.set_runtime("cmake_source_dir", M.source_dir())
-        state.set_runtime("cmake_binary_dir", binary_dir)
+        cache_targets(targets, binary_dir)
         on_done(targets, result)
     end
 
@@ -614,9 +623,7 @@ function M.refresh_targets()
         return nil
     end
 
-    state.set_runtime("cmake_targets", targets)
-    state.set_runtime("cmake_source_dir", M.source_dir())
-    state.set_runtime("cmake_binary_dir", binary_dir)
+    cache_targets(targets, binary_dir)
 
     return targets
 end
@@ -636,15 +643,14 @@ function M.targets()
         type(cached) == "table"
         and state.get_runtime("cmake_source_dir") == source_dir
         and (cached_binary == nil or cached_binary == binary_dir)
+        and (cached_binary == nil or state.get_runtime("cmake_reply_stamp") == reply_stamp(binary_dir))
     then
         return cached
     end
 
     local discovered = M.read_targets()
     if discovered and #discovered > 0 then
-        state.set_runtime("cmake_targets", discovered)
-        state.set_runtime("cmake_source_dir", source_dir)
-        state.set_runtime("cmake_binary_dir", binary_dir)
+        cache_targets(discovered, binary_dir)
         return discovered
     end
 
@@ -966,10 +972,12 @@ end
 --- `CMAKE_EXPORT_COMPILE_COMMANDS` was never enabled.
 ---@return table<string, {workingDirectory: string, compilationCommand: string[]}>?
 function M.read_compile_commands()
-    local binary_dir = M.binary_dir()
+    local ctx = M.resolve_profile()
+    local binary_dir = ctx.binary_dir
+    local multi = ctx.generator and ctx.generator:find("Multi-Config", 1, true)
 
     local database = vim.fs.joinpath(binary_dir, "compile_commands.json")
-    if vim.fn.filereadable(database) == 1 then
+    if not multi and vim.fn.filereadable(database) == 1 then
         local entries = read_json_file(database)
         if type(entries) == "table" then
             local commands = {}
@@ -1026,7 +1034,9 @@ function M.read_compile_commands()
 
     local commands = {}
     for _, configuration in ipairs(codemodel.configurations) do
-        if type(configuration) == "table" and type(configuration.targets) == "table" then
+        if type(configuration) == "table" and type(configuration.targets) == "table"
+            and (not ctx.configuration or ctx.configuration == "" or #codemodel.configurations == 1
+                or configuration.name == ctx.configuration) then
             for _, reference in ipairs(configuration.targets) do
                 if type(reference) == "table" and type(reference.jsonFile) == "string" then
                     local target = read_json_file(vim.fs.joinpath(reply_dir, reference.jsonFile))

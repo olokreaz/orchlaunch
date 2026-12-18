@@ -6,6 +6,21 @@ local M = {}
 
 local active_job = nil
 local active_label = nil
+local terminals = {}
+
+function M.track_terminal(channel)
+    terminals[channel] = true
+end
+
+function M.running_terminal()
+    for channel in pairs(terminals) do
+        if vim.fn.jobwait({ channel }, 0)[1] == -1 then
+            return true
+        end
+        terminals[channel] = nil
+    end
+    return false
+end
 
 --- Returns the running job and its label, if any.
 ---@return vim.SystemObj? job
