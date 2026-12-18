@@ -469,6 +469,11 @@ function M.register()
     -- CMake commands
     -- =========================================================================
 
+    vim.api.nvim_create_user_command("OrchLaunchBuildProfiles", function()
+        if not ensure_loaded() then return end
+        require("orchlaunch.ui.profile_matrix").open()
+    end, { desc = "Open the CMake build profile matrix" })
+
     vim.api.nvim_create_user_command("OrchLaunchCMake", function()
         if not ensure_loaded() then return end
         require("orchlaunch.select").select_cmake_profile({

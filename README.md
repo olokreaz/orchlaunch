@@ -311,6 +311,11 @@ fields are ignored (`cmake --preset`, `cmake --build --preset`, `ctest
 The **Test preset** field is available for manual profiles and drives
 `:OrchLaunchTest`.
 
+Open `:OrchLaunchBuildProfiles` (Build Profiles in the OrchLaunch menu) for a
+matrix grouped by toolchain, architecture and generator. Select a source with
+`s`, filter with `/`, move between configurations with `h/j/k/l`, activate
+with Enter, and build or test with `b` or `t`.
+
 Use `:OrchLaunchNew cmake_profile` to create a profile and choose its
 `CMakeLists.txt` or source directory. Use `:OrchLaunchCMakeProject` to change the
 source of an existing profile and `:OrchLaunchSelectProfile` to switch profiles.
