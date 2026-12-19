@@ -125,7 +125,7 @@ local function install_autocmds()
             vim.schedule(function() require("orchlaunch.completion.ranking").attach_blink() end)
         end,
     })
-    vim.api.nvim_create_autocmd("User", { group = group, pattern = { "OrchLaunchCMakeSynced", "OrchLaunchProfileChanged" }, callback = function() require("orchlaunch.completion.ranking").clear() end })
+    vim.api.nvim_create_autocmd("User", { group = group, pattern = { "OrchLaunchCMakeSynced", "OrchLaunchProfileChanged", "OrchLaunchActiveChanged" }, callback = function() require("orchlaunch.completion.ranking").clear() end })
 
     -- After a CMake configure/load, keep clangd's compile commands in sync
     -- (CLion-style reindex; no-op when clangd is not in use).

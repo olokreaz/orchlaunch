@@ -454,6 +454,7 @@ function M.read_targets()
         return nil
     end
 
+    local source_root = M.source_dir()
     local targets, by_name = {}, {}
     for config_index, configuration in ipairs(codemodel.configurations) do
         if type(configuration) == "table" then
@@ -468,7 +469,7 @@ function M.read_targets()
                     local name = reference.name
                     local entry = by_name[name]
                     if not entry then
-                        entry = { name = name, type = reference.type, artifacts = {} }
+                        entry = { name = name, type = reference.type, artifacts = {}, source_files = {} }
                         by_name[name] = entry
                         targets[#targets + 1] = entry
                     end
@@ -480,6 +481,22 @@ function M.read_targets()
                         if type(target) == "table" then
                             kind = kind or target.type
                             artifact = artifact_path(target.artifacts)
+                            for _, source in ipairs(target.sources or {}) do
+                                if type(source.path) == "string" then
+                                    local path = config.is_absolute(source.path) and source.path
+                                        or vim.fs.joinpath(source_root, source.path)
+                                    entry.source_files[vim.fs.normalize(path)] = true
+                                end
+                            end
+                            for _, file_set in ipairs(target.fileSets or {}) do
+                                for _, source in ipairs(file_set.files or {}) do
+                                    if type(source.source) == "string" then
+                                        local path = config.is_absolute(source.source) and source.source
+                                            or vim.fs.joinpath(source_root, source.source)
+                                        entry.source_files[vim.fs.normalize(path)] = true
+                                    end
+                                end
+                            end
                         end
                     end
 

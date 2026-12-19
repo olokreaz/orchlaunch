@@ -53,6 +53,8 @@ local setup_overrides = nil
 local completion_defaults = {
     enabled = false,
     ranking = {
+        mode = "static",
+        adaptive = { context = true, type_matching = true, frequency = true, recency = true, active_target = true },
         project_symbols = 100,
         local_variables = 90,
         class_members = 80,
@@ -61,6 +63,7 @@ local completion_defaults = {
     },
     filters = { namespaces = {}, deprecated = true, macros = true },
     auto_include = true,
+    menu = { enabled = true, width_percent = 25, max_width_percent = 65, details = true },
 }
 local document_cache = {}
 local function project_document(buf)

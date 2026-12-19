@@ -60,7 +60,11 @@ function M.set(root, name)
     end
     local data = read_all()
     data[root] = name
-    return write_all(data)
+    local ok, err = write_all(data)
+    if ok then
+        vim.api.nvim_exec_autocmds("User", { pattern = "OrchLaunchActiveChanged", modeline = false })
+    end
+    return ok, err
 end
 
 return M

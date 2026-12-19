@@ -129,11 +129,30 @@ for _, dir in ipairs({ folder, root .. "/.orch" }) do
         "file_status",
         "inactive_regions",
     })
-    complete(engine, '{"cpp":{"completion":{@}}}', { "enabled", "ranking", "filters", "auto_include" })
+    complete(engine, '{"cpp":{"completion":{@}}}', { "enabled", "ranking", "filters", "auto_include", "menu" })
     complete(
         engine,
         '{"cpp":{"completion":{"ranking":{@}}}}',
-        { "project_symbols", "local_variables", "class_members", "standard_library", "external_libraries" }
+        {
+            "project_symbols",
+            "local_variables",
+            "class_members",
+            "standard_library",
+            "external_libraries",
+            "mode",
+            "adaptive",
+        }
+    )
+    complete(engine, '{"cpp":{"completion":{"ranking":{"mode":@}}}}', { "static", "adaptive" })
+    complete(
+        engine,
+        '{"cpp":{"completion":{"ranking":{"adaptive":{@}}}}}',
+        { "context", "type_matching", "frequency", "recency", "active_target" }
+    )
+    complete(
+        engine,
+        '{"cpp":{"completion":{"menu":{@}}}}',
+        { "enabled", "width_percent", "max_width_percent", "details" }
     )
     complete(engine, '{"cpp":{"completion":{"filters":{@}}}}', { "namespaces", "deprecated", "macros" })
     complete(engine, '{"cpp":{"completion":{"ranking":{"project_symbols":@}}}}', { "100" })

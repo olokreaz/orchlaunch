@@ -353,6 +353,47 @@
                   "minimum": 0,
                   "maximum": 1000,
                   "default": 30
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "static",
+                    "adaptive"
+                  ],
+                  "default": "static",
+                  "description": "Static uses category weights. Adaptive adds bounded context, project-target and usage-history bonuses."
+                },
+                "adaptive": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Adaptive ranking signals. Each signal can be disabled independently.",
+                  "properties": {
+                    "context": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Prefer local scope, class members after member access and already included headers."
+                    },
+                    "type_matching": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Prefer candidates whose known type matches the expected lexical type."
+                    },
+                    "frequency": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Learn from frequently accepted completions in this project."
+                    },
+                    "recency": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Favor recently accepted completions in this project with time decay."
+                    },
+                    "active_target": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Prefer symbols with known source membership in the active CMake target or current translation unit's target."
+                    }
+                  }
                 }
               }
             },
@@ -390,6 +431,37 @@
               "type": "boolean",
               "description": "Allow clangd to insert missing #include directives when accepting completion.",
               "default": true
+            },
+            "menu": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "C/C++ Blink completion popup layout.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Use the OrchLaunch responsive menu for C/C++ when completion is enabled."
+                },
+                "width_percent": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "default": 25,
+                  "description": "Minimum popup width as a percentage of the editing window."
+                },
+                "max_width_percent": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "default": 65,
+                  "description": "Allow the popup to grow up to this percentage for longer entries."
+                },
+                "details": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Show available type, symbol kind, category, namespace and declaring header."
+                }
+              }
             }
           },
           "defaultSnippets": [

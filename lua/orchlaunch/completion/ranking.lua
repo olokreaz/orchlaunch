@@ -3,7 +3,8 @@
 local M = {}
 local api = vim.api
 local kinds = vim.lsp.protocol.CompletionItemKind
-local cache, symbols, waiting, compile_cache, pending = {}, {}, {}, {}, {}
+local adaptive = require("orchlaunch.completion.adaptive")
+local cache, symbols, waiting, compile_cache, pending, symbol_paths = {}, {}, {}, {}, {}, {}
 local standard_headers = {}
 for _, name in
     ipairs(
@@ -45,7 +46,7 @@ local function within(path, root)
     return root and (path == root or vim.startswith(path, root .. "/"))
 end
 
-local function header_class(item, ctx)
+local function item_header(item)
     local doc = text(item.documentation)
     local header = doc:match("From%s+`([^`]+)`") or doc:match("From%s+([^\n]+)")
     local location = type(item.location) == "table" and item.location.uri
@@ -53,10 +54,14 @@ local function header_class(item, ctx)
     if location and type(location) == "string" and vim.startswith(location, "file:") then
         header = vim.uri_to_fname(location)
     end
+    return header and vim.trim(header):gsub('^[<"]', ""):gsub('[>"]$', "") or nil
+end
+
+local function header_class(item, ctx)
+    local header = item_header(item)
     if not header then
         return nil
     end
-    header = vim.trim(header):gsub('^[<"]', ""):gsub('[>"]$', "")
     if standard_headers[header] or header:find("/include/c%+%+/", 1) then
         return "standard_library"
     end
@@ -116,6 +121,7 @@ end
 
 local function local_declarations(buf, row, col)
     local names, project = {}, {}
+    local expected_type
     local ok, parser = pcall(vim.treesitter.get_parser, buf)
     if not ok or not parser then
         return names, project
@@ -144,8 +150,24 @@ local function local_declarations(buf, row, col)
             end
         end
     end
+    local in_return, simple_initializer = false, false
     while node do
         local kind = node:type()
+        if kind == "return_statement" then
+            in_return = true
+        end
+        if kind == "init_declarator" then
+            local declarator = node:field("declarator")[1]
+            simple_initializer = declarator and declarator:type() == "identifier" and node:field("value")[1] ~= nil
+        end
+        local return_declarator = in_return and kind == "function_definition" and node:field("declarator")[1]
+        local simple_return = return_declarator and return_declarator:type() == "function_declarator"
+        if not expected_type and ((kind == "declaration" and simple_initializer) or simple_return) then
+            local type_node = node:field("type")[1]
+            if type_node then
+                expected_type = vim.treesitter.get_node_text(type_node, buf)
+            end
+        end
         if
             kind == "compound_statement"
             or kind == "for_statement"
@@ -173,10 +195,33 @@ local function local_declarations(buf, row, col)
             declaration_name(child, buf, project)
         end
     end
-    return names, project
+    return names, project, expected_type
 end
 
-local function context_for(ctx)
+local function target_sources(filename, root)
+    local state = require("orchlaunch.state")
+    if not state.is_loaded() or state.root() ~= root then
+        return {}
+    end
+    local ok, targets = pcall(require("orchlaunch.cmake").targets)
+    if not ok then
+        return {}
+    end
+    local active_name = require("orchlaunch.active").get(root)
+    local active = active_name and state.configuration(active_name)
+    local sources = {}
+    local normalized = vim.fs.normalize(filename)
+    for _, target in ipairs(targets or {}) do
+        if target.source_files and (target.source_files[normalized] or (active and target.name == active.target)) then
+            for path in pairs(target.source_files) do
+                sources[path] = true
+            end
+        end
+    end
+    return sources
+end
+
+local function context_for(ctx, policy)
     local buf = ctx.bufnr or api.nvim_get_current_buf()
     local filename = api.nvim_buf_get_name(buf)
     local root = require("orchlaunch.project").locate(vim.fs.dirname(filename))
@@ -189,18 +234,24 @@ local function context_for(ctx)
     local row = (ctx.cursor and ctx.cursor[1] or 1) - 1
     local col = ctx.cursor and ctx.cursor[2] or 0
     local tick = api.nvim_buf_get_changedtick(buf)
-    local key = table.concat({ root or "", profile or "", tick, row, col }, ":")
+    local ranking = policy.ranking or {}
+    local use_targets = ranking.mode == "adaptive" and (ranking.adaptive or {}).active_target ~= false
+    local key = table.concat({ root or "", profile or "", tick, row, col, tostring(use_targets) }, ":")
     local current = cache[buf]
     if not current or current.key ~= key then
-        local locals, project = local_declarations(buf, row, col)
-        local macro_names = {}
+        local locals, project, expected_type = local_declarations(buf, row, col)
+        local macro_names, included_headers = {}, {}
         for _, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
+            local include = line:match('^%s*#%s*include%s*[<"]([^>"]+)[>"]')
+            if include then
+                included_headers[include] = true
+            end
             local name = line:match("^%s*#%s*define%s+([%a_][%w_]*)")
             if name then
                 macro_names[name] = true
             end
         end
-        local compile_key = table.concat({ root or "", profile or "", filename }, "\0")
+        local compile_key = table.concat({ root or "", profile or "", filename, tostring(use_targets) }, "\0")
         local metadata = compile_cache[compile_key]
         if not metadata then
             local includes = { vim.fs.dirname(filename) }
@@ -223,24 +274,34 @@ local function context_for(ctx)
                     end
                 end
             end
-            metadata = { includes = includes, headers = {} }
+            metadata = {
+                includes = includes,
+                headers = {},
+                target_paths = use_targets and target_sources(filename, root) or {},
+            }
             compile_cache[compile_key] = metadata
         end
         current = {
             key = key,
             root = root,
+            filename = vim.fs.normalize(filename),
             locals = locals,
             project = project,
             macros = macro_names,
+            included_headers = included_headers,
+            expected_type = expected_type,
             includes = metadata.includes,
             headers = metadata.headers,
+            target_paths = metadata.target_paths,
         }
         cache[buf] = current
     end
     local before = (ctx.line or ""):sub(1, col)
     current.namespace = before:match("([%w_:]+)::[%w_]*$")
+    current.member_access = before:match("%.%s*[%w_]*$") ~= nil or before:match("%-%>%s*[%w_]*$") ~= nil
     local prefix = before:match("([%a_][%w_]*)$") or ""
     current.index = symbols[root or ""] or {}
+    current.symbol_paths = symbol_paths[root or ""] or {}
     return current, prefix, buf
 end
 
@@ -283,6 +344,8 @@ local function request_symbols(buf, root, prefix)
             end
             local index = symbols[root] or {}
             symbols[root] = index
+            local paths = symbol_paths[root] or {}
+            symbol_paths[root] = paths
             for _, item in ipairs(result) do
                 local uri = item.location and item.location.uri
                 if uri and vim.startswith(uri, "file:") then
@@ -290,6 +353,11 @@ local function request_symbols(buf, root, prefix)
                     local category = within(path, root) and "project_symbols" or "external_libraries"
                     local name = item.name
                     if type(name) == "string" then
+                        if paths[name] == nil then
+                            paths[name] = vim.fs.normalize(path)
+                        elseif paths[name] ~= vim.fs.normalize(path) then
+                            paths[name] = false
+                        end
                         if index[name] and index[name] ~= category then
                             index[name] = false
                         elseif index[name] == nil then
@@ -364,6 +432,15 @@ function M.apply(items, policy, context)
         return items
     end
     local result, filters, weights = {}, policy.filters or {}, policy.ranking or {}
+    local dynamic = weights.mode == "adaptive"
+    local adaptive_options = weights.adaptive or {}
+    if
+        dynamic
+        and (adaptive_options.frequency ~= false or adaptive_options.recency ~= false)
+        and not context.history
+    then
+        context.history = adaptive.history(context.root)
+    end
     for _, item in ipairs(items) do
         local enabled = item.client_name == "clangd" or context.assume_clangd
         if not enabled then
@@ -380,8 +457,41 @@ function M.apply(items, policy, context)
             end
             if not excluded then
                 local copy = vim.deepcopy(item)
+                copy._orchlaunch_learning_root, copy._orchlaunch_history_key = nil, nil
                 local weight = weights[category]
                 local bonus = type(weight) == "number" and math.floor(weight / 10 + 0.5) or 0
+                local header = item_header(item)
+                if dynamic then
+                    local target_member = false
+                    local name = candidate(item)
+                    local known_path = context.symbol_paths and context.symbol_paths[name]
+                    if not known_path and context.project and context.project[name] then
+                        known_path = context.filename
+                    end
+                    if known_path and context.target_paths then
+                        target_member = context.target_paths[known_path] == true
+                    end
+                    if header and context.target_paths then
+                        target_member = target_member or context.target_paths[header] == true
+                        for _, dir in ipairs(context.includes or {}) do
+                            if
+                                not target_member
+                                and context.target_paths[vim.fs.normalize(vim.fs.joinpath(dir, header))]
+                            then
+                                target_member = true
+                            end
+                        end
+                    end
+                    local signals = vim.tbl_extend("force", context, { header = header, target_member = target_member })
+                    bonus = bonus + adaptive.score(item, category, signals, adaptive_options)
+                    if context.root and (adaptive_options.frequency ~= false or adaptive_options.recency ~= false) then
+                        copy._orchlaunch_learning_root = context.root
+                        copy._orchlaunch_history_key = adaptive.key(item)
+                    end
+                end
+                copy._orchlaunch_category = category
+                copy._orchlaunch_header = header
+                copy._orchlaunch_namespace = scope
                 copy.score_offset = (copy.score_offset or 0) - (copy._orchlaunch_bonus or 0) + bonus
                 copy._orchlaunch_bonus = bonus
                 if policy.auto_include == false and type(copy.additionalTextEdits) == "table" then
@@ -405,16 +515,18 @@ function M.transform(ctx, items)
     if type(policy) ~= "table" or not policy.enabled then
         return items
     end
-    local context, prefix = context_for(ctx)
+    local context, prefix = context_for(ctx, policy)
+    context.history = nil
     request_symbols(buf, context.root, prefix)
     return M.apply(items, policy, context)
 end
 
 function M.clear()
-    cache, symbols, waiting, compile_cache, pending = {}, {}, {}, {}, {}
+    cache, symbols, waiting, compile_cache, pending, symbol_paths = {}, {}, {}, {}, {}, {}
 end
 
 local wrapped, registered = nil, false
+local learning_installed = false
 function M.attach_blink()
     local blink = package.loaded["blink.cmp"]
     local cfg = package.loaded["blink.cmp.config"]
@@ -444,6 +556,20 @@ function M.attach_blink()
         end
         registered = true
     end
+    if not learning_installed then
+        learning_installed = true
+        api.nvim_create_autocmd("User", {
+            group = api.nvim_create_augroup("OrchLaunchCompletionLearning", { clear = true }),
+            pattern = "BlinkCmpAccept",
+            callback = function(event)
+                local item = event.data and event.data.item
+                if item and item.client_name == "clangd" and item._orchlaunch_learning_root then
+                    adaptive.record(item._orchlaunch_learning_root, item)
+                end
+            end,
+        })
+    end
+    require("orchlaunch.completion.menu").attach(cfg)
     return true
 end
 

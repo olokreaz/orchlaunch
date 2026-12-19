@@ -120,6 +120,15 @@ local function clangd_options()
     return language_engine.effective("cpp")
 end
 
+-- Ranking and popup layout are client-side settings and take effect on the
+-- next completion request without restarting clangd.
+local function options_fingerprint()
+    local options = clangd_options()
+    local completion = options.completion
+    options.completion = { enabled = completion.enabled, auto_include = completion.auto_include }
+    return require("orchlaunch.config").stringify(options)
+end
+
 --- Merged clangd configuration settings for `workspace/didChangeConfiguration`:
 --- the user's `settings` overrides plus the compile commands. clangd REPLACES
 --- its settings wholesale on this notification, so every key must travel in
@@ -248,7 +257,7 @@ function M.restart(opts)
 
     local hash = hash_changes(changes)
     local clients = vim.lsp.get_clients({ name = "clangd" })
-    local options_hash = require("orchlaunch.config").stringify(clangd_options())
+    local options_hash = options_fingerprint()
     local changed = hash ~= last_hash or last_binary_dir ~= cmake.binary_dir() or options_hash ~= last_options_hash
 
     if not opts.force and #clients > 0 and not changed then
@@ -339,7 +348,7 @@ function M.push(client)
     pushed_clients[client.id] = true
     last_hash = hash_changes(changes)
     if not clangd_options().completion.enabled and not last_options_hash then
-        last_options_hash = require("orchlaunch.config").stringify(clangd_options())
+        last_options_hash = options_fingerprint()
     end
     last_binary_dir = cmake.binary_dir()
     return true
@@ -353,7 +362,7 @@ end
 ---@param opts? { force?: boolean }
 ---@return boolean
 function M.options_changed()
-    return last_options_hash ~= require("orchlaunch.config").stringify(clangd_options())
+    return last_options_hash ~= options_fingerprint()
 end
 
 function M.sync(opts)

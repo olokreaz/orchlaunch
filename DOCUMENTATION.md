@@ -351,6 +351,50 @@ document. Per-project overrides can change any individual option.
 }
 ```
 
+For adaptive ranking and a responsive C++ menu, add these overrides to the
+same document.
+
+```json
+{
+  "cpp": {
+    "completion": {
+      "enabled": true,
+      "ranking": {
+        "mode": "adaptive",
+        "adaptive": {
+          "context": true,
+          "type_matching": true,
+          "frequency": true,
+          "recency": true,
+          "active_target": true
+        }
+      },
+      "menu": {
+        "enabled": true,
+        "width_percent": 25,
+        "max_width_percent": 65,
+        "details": true
+      }
+    }
+  }
+}
+```
+
+All existing category weights are inherited. `static` uses the category
+weights alone. Adaptive scoring adds bounded bonuses for matching lexical
+types, local scope, member access, already included headers, sources associated
+with a CMake target, and accepted completions. History is scoped to the project
+and stored beneath `stdpath("state")/orchlaunch/completion/`. Recency decays with
+time. Type and target matching depend on available Tree-sitter, CMake File API
+and clangd metadata; ambiguous candidates retain their regular ranking.
+
+The popup's minimum width defaults to 25% of the editing window and its maximum
+to 65%, allowing long rows to expand. It shows available type, symbol kind,
+origin category, namespace and header. Other filetypes retain their existing
+Blink layout. Set `menu.enabled` to false to use the original C/C++ layout, or
+`details` to false to keep just responsive width. Changes to ranking and menu
+settings take effect on the next completion request.
+
 The blink.cmp adapter combines these weights with its existing fuzzy score and
 clangd's completion order. Classification uses lexical declarations when a
 Tree-sitter parser is installed, LSP kinds, known namespace/header information
