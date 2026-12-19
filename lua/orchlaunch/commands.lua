@@ -491,6 +491,11 @@ function M.register()
     -- CMake commands
     -- =========================================================================
 
+    vim.api.nvim_create_user_command("OrchLaunchPresets", function()
+        if not ensure_loaded() then return end
+        require("orchlaunch.ui.presets").open()
+    end, { desc = "Browse and edit CMake preset documents" })
+
     vim.api.nvim_create_user_command("OrchLaunchCMake", function()
         if not ensure_loaded() then return end
         require("orchlaunch.select").select_cmake_profile({
