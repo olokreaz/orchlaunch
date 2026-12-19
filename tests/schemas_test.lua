@@ -240,7 +240,7 @@ h.check("OrchLaunchCheck mentions jsonls", joined:find("jsonls:", 1, true) ~= ni
 -- ---- the real vscode-json-language-server --------------------------------------
 if vim.fn.executable("vscode-json-language-server") == 1 then
     local project = h.tempdir()
-    orch.setup({ root = project, silent = true })
+    orch.setup({ root = project, silent = true, ui = { picker = "select" } })
     orch.create_project(project)
 
     vim.ui.input = function(_, cb)

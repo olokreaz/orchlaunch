@@ -50,7 +50,7 @@
         },
         "picker": {
           "type": "string",
-          "description": "Selection UI. visual uses OrchLaunch floating lists; select delegates to vim.ui.select.",
+          "description": "Top-level selection UI. visual uses OrchLaunch floating lists; select delegates to vim.ui.select. Nested workspace dialogs always use the shared OrchLaunch picker.",
           "enum": [
             "visual",
             "select"

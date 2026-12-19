@@ -126,7 +126,41 @@ for _, backend in ipairs(backends) do
             return api.nvim_get_current_win() == ui.panes.details.win
         end)
     )
+    local selected, selected_idx
+    local child = ui:select({ "First", "Second" }, {
+        prompt = "Choose",
+        preview = function(item)
+            return { item .. " preview", "Long path: /" .. string.rep("folder/", 24) }
+        end,
+    }, function(item, index)
+        selected, selected_idx = item, index
+    end)
+    h.check(backend .. " internal selector is open", child and child.panes.list.win ~= nil)
+    h.check(backend .. " internal selector has preview", child.panes.details.win ~= nil)
+    h.check(backend .. " parent keeps focus boundary", ui.dialogs == 1 and not ui.closed)
+    vim.fn.feedkeys("j", "xt")
+    vim.wait(40)
+    h.check(
+        backend .. " preview follows selection",
+        table
+            .concat(api.nvim_buf_get_lines(child.panes.details.buf, 0, -1, false), "\n")
+            :find("Second preview", 1, true) ~= nil
+    )
+    vim.fn.feedkeys(api.nvim_replace_termcodes("<CR>", true, false, true), "xt")
+    h.check(
+        backend .. " selector restores parent focus",
+        vim.wait(300, function()
+            return selected == "Second" and selected_idx == 2 and api.nvim_get_current_win() == ui.panes.details.win
+        end)
+    )
+    child = ui:select({ "A", "B" }, { prompt = "Cancel by leaving" }, function() end)
     api.nvim_set_current_win(external)
+    h.check(
+        backend .. " child closes on external focus",
+        vim.wait(300, function()
+            return child.closed
+        end)
+    )
     h.check(
         backend .. " clean workspace closes on leaving",
         vim.wait(200, function()

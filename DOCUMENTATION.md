@@ -178,7 +178,15 @@ type across both documents and their includes. Earlier entries in an
 Open `:OrchLaunchPresets` for the document workspace. Choose Configure, Build,
 Test, Package or Workflow, or browse the individual source documents. Use the
 on-screen actions to create, edit, duplicate or remove entries, review the
-pending diff, validate/apply the draft, reload or discard it. New entries can
+pending diff, validate/apply the draft, reload or discard it. The build list
+shows the effective configuration and linked configure preset. The right
+preview pins the resolved configure relationship, build directory, generator,
+architecture and targets above the editable fields. Filter by name, linked
+configure preset, build type, directory or target. Press Enter on
+`configurePreset` or `configuration` to choose a new value using the shared
+modal picker. Workspace selections use OrchLaunch's compact picker, with a
+scrollable preview for longer choices, `/` to filter, and Esc to cancel.
+New entries can
 be saved in either root document. Included files retain their original location.
 Execution uses the local CMake/CTest/CPack preset commands after validation.
 A modified file on disk blocks saving the draft until the conflict is resolved.
@@ -615,9 +623,10 @@ By default OrchLaunch has no windows of its own for configuration: the
 folding, undo and your other plugins just work. Choices (configurations,
 profiles, presets, targets, tools) open in a **keyboard-driven floating list**
 (`ui.picker = "visual"`, the default): `j`/`k` move, Enter confirms, `Esc`/`q`
-cancels. With `ui.picker = "select"` the same choices go through
-`vim.ui.select` / `vim.ui.input`, so telescope, snacks, fzf-lua or dressing
-show them if you use one of those.
+cancels. Use `/` to filter, and Ctrl-d/Ctrl-u to scroll the preview.
+With `ui.picker = "select"`, top-level selections can delegate to
+`vim.ui.select`. Nested workspace selections and input fields use the shared
+OrchLaunch modal UI, with focus restored after selection or cancellation.
 
 ### Editing
 
@@ -985,9 +994,9 @@ process output. [Layout and adapter notes](docs/dependency-workspace.md)
 ### UI
 - Configuration editing is plain JSON buffers (see *UI* at the top): highlight,
   fold, undo and your other plugins just work.
-- Pickers use the keyboard-driven floating list (`ui.picker = "visual"`,
-  default) or `vim.ui.select` / `vim.ui.input` (`ui.picker = "select"`;
-  telescope, snacks, fzf-lua, dressing).
+- Pickers use the shared keyboard-driven floating list and preview.
+  `ui.picker = "select"` optionally delegates top-level choices to
+  `vim.ui.select`; nested workspace dialogs use OrchLaunch surfaces.
 - `:OrchLaunchCMakeProject` selects a CMake source for a profile.
 
 ### Commands

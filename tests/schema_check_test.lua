@@ -139,7 +139,7 @@ h.inputs = {}
 local orch = require("orchlaunch")
 local state = require("orchlaunch.state")
 local project = h.tempdir()
-orch.setup({ root = project, silent = true })
+orch.setup({ root = project, silent = true, ui = { picker = "select" } })
 orch.create_project(project)
 
 local function check_project(label)

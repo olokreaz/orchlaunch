@@ -977,7 +977,7 @@ function M.open(model, on_close)
     })
     api.nvim_create_autocmd("VimResized", { group = group, callback = function()
         place()
-        owner:focus(searching and "search" or model.focus)
+        if owner.dialogs == 0 then owner:focus(searching and "search" or model.focus) end
         redraw()
     end })
     api.nvim_create_autocmd("ColorScheme", { group = group, callback = function()

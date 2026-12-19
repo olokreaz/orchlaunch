@@ -82,7 +82,7 @@ end
 local orch = require("orchlaunch")
 local root = h.tempdir()
 local function setup(opts)
-    opts = vim.tbl_extend("force", { root = root, silent = true }, opts or {})
+    opts = vim.tbl_extend("force", { root = root, silent = true, ui = { picker = "select" } }, opts or {})
     orch.setup(opts)
 end
 setup()

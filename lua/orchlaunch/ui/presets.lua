@@ -81,6 +81,38 @@ local function path_label(path, source)
     return vim.startswith(path, source .. "/") and path:sub(#source + 2) or path
 end
 
+local function summary_lines(row, source)
+    local summary = row.summary or {}
+    local lines = {}
+    local function add(label, value)
+        if value ~= nil and value ~= vim.NIL and value ~= "" then
+            lines[#lines + 1] = label .. ": " .. printable(value)
+        end
+    end
+    if row.kind ~= "configure" then
+        add("Configure", summary.configure or "Not selected")
+    end
+    add("Configuration", summary.configuration or "Default / generator")
+    add("Build directory", summary.binary_dir and path_label(summary.binary_dir, source))
+    add("Generator", summary.generator)
+    add("Architecture", summary.architecture)
+    if row.kind == "build" then
+        add("Targets", summary.targets or "Default (all)")
+        add("Jobs", summary.jobs)
+    elseif row.kind == "workflow" then
+        local steps = {}
+        for _, step in ipairs(type(summary.steps) == "table" and summary.steps or {}) do
+            if type(step) == "table" then
+                steps[#steps + 1] = tostring(step.type) .. ": " .. tostring(step.name)
+            end
+        end
+        if #steps > 0 then
+            add("Steps", table.concat(steps, " → "))
+        end
+    end
+    return lines
+end
+
 function M.open(source)
     if instance and not instance.closed then
         instance:focus(instance.panel)
@@ -177,11 +209,38 @@ function M.open(source)
             Surface.line(kind:gsub("^%l", string.upper) .. " presets", "Title"),
             Surface.line("Filter: " .. query, "Comment"),
         }
+        local list_width = view.panes.list.box and view.panes.list.box.width or 40
+        local longest_name = 0
         for _, row in ipairs(rows) do
-            local raw = row.raw
+            longest_name = math.max(longest_name, vim.fn.strdisplaywidth(row.raw.name) + 4)
+        end
+        local name_width = math.max(1, math.min(math.floor(list_width * 0.48), longest_name))
+        for _, row in ipairs(rows) do
+            local raw, summary = row.raw, row.summary
+            local label = (raw.hidden and "◌ " or "  ") .. raw.name
+            local description = {}
+            if summary.configuration then
+                description[#description + 1] = summary.configuration
+            end
+            if kind ~= "configure" and summary.configure then
+                description[#description + 1] = "→ " .. summary.configure
+            end
+            if kind == "build" and summary.targets then
+                local targets = type(summary.targets) == "table"
+                        and table.concat(vim.tbl_map(tostring, summary.targets), ", ")
+                    or tostring(summary.targets)
+                if targets ~= "" then
+                    description[#description + 1] = targets
+                end
+            end
+            if #description == 0 then
+                description[#description + 1] = type(raw.displayName) == "string" and raw.displayName
+                    or path_label(raw._file_path, session.source)
+            end
+            local annotation = table.concat(description, " · ")
             list_lines[#list_lines + 1] = {
-                Surface.span((raw.hidden and "◌ " or "  ") .. raw.name, row.error and "DiagnosticError" or "Normal"),
-                Surface.span("  " .. path_label(raw._file_path, session.source), "Comment"),
+                Surface.span(Surface.pad(label, name_width), row.error and "DiagnosticError" or "Normal"),
+                Surface.span(" " .. annotation, kind == "build" and "Title" or "Comment"),
             }
         end
         if #rows == 0 then
@@ -201,36 +260,79 @@ function M.open(source)
             end
         elseif item then
             local raw, effective = item.raw, item.effective or {}
-            detail_lines =
-                { Surface.line(raw.name, "Title"), Surface.line(path_label(raw._file_path, session.source), "Comment") }
-            local known = {}
-            for _, field in ipairs(vim.list_extend(vim.deepcopy(common), fields[kind] or {})) do
-                detail_fields[#detail_fields + 1] = field
-                known[field[1]] = true
+            detail_lines = {
+                Surface.line(
+                    type(raw.displayName) == "string"
+                            and raw.displayName ~= raw.name
+                            and (raw.displayName .. " [" .. raw.name .. "]")
+                        or raw.name,
+                    "Title"
+                ),
+                Surface.line(path_label(raw._file_path, session.source), "Comment"),
+            }
+            local height = view.panes.details.box and view.panes.details.box.height or 12
+            local summary = summary_lines(item, session.source)
+            local detail_width = view.panes.details.box and view.panes.details.box.width or 40
+            local summary_rows = {}
+            for _, line in ipairs(summary) do
+                for _, part in ipairs(Surface.wrap(line, detail_width)) do
+                    summary_rows[#summary_rows + 1] = part
+                end
             end
-            for key in pairs(raw) do
+            -- Pin the relationship and effective configuration above the field
+            -- list, keeping editable fields accessible even in a short pane.
+            local pinned = math.min(#summary_rows, math.max(0, height - 5))
+            for index = 1, pinned do
+                detail_lines[#detail_lines + 1] = Surface.line(summary_rows[index], index <= 2 and "Title" or "Comment")
+            end
+            local known = {}
+            local priority = { configurePreset = true, configuration = true, steps = true }
+            for _, field in ipairs(fields[kind] or {}) do
+                if priority[field[1]] then
+                    detail_fields[#detail_fields + 1] = field
+                    known[field[1]] = true
+                end
+            end
+            for _, field in ipairs(vim.list_extend(vim.deepcopy(common), fields[kind] or {})) do
+                if not known[field[1]] then
+                    detail_fields[#detail_fields + 1] = field
+                    known[field[1]] = true
+                end
+            end
+            local additional = vim.tbl_keys(raw)
+            table.sort(additional)
+            for _, key in ipairs(additional) do
                 if key:sub(1, 1) ~= "_" and not known[key] then
                     detail_fields[#detail_fields + 1] = { key, "json" }
                 end
             end
             bounded("details", #detail_fields)
-            local height = view.panes.details.box and view.panes.details.box.height or 12
-            local start = math.max(1, math.min(indices.details - math.floor(height / 2), #detail_fields - height + 3))
-            for index = start, math.min(#detail_fields, start + height - 3) do
+            local header_height = #detail_lines
+            local visible_fields = math.max(1, height - header_height - (item.error and 1 or 0))
+            local start = math.max(
+                1,
+                math.min(indices.details - math.floor(visible_fields / 2), #detail_fields - visible_fields + 1)
+            )
+            for index = start, math.min(#detail_fields, start + visible_fields - 1) do
                 local field = detail_fields[index][1]
                 local inherited = raw[field] == nil and effective[field] ~= nil
+                local value = raw[field]
+                if inherited then
+                    value = effective[field]
+                end
                 detail_lines[#detail_lines + 1] = {
                     Surface.span(field .. "  ", "Title"),
-                    Surface.span(
-                        printable(inherited and effective[field] or raw[field]),
-                        inherited and "Comment" or "Normal"
-                    ),
+                    Surface.span(printable(value), inherited and "Comment" or "Normal"),
                 }
             end
             if item.error then
                 detail_lines[#detail_lines + 1] = Surface.line(item.error, "DiagnosticError")
             end
-            view:draw("details", detail_lines, panel == "details" and indices.details - start + 3 or nil)
+            view:draw(
+                "details",
+                detail_lines,
+                panel == "details" and indices.details - start + header_height + 1 or nil
+            )
         else
             detail_lines = { Surface.line("Select a preset", "Comment") }
         end
@@ -260,6 +362,21 @@ function M.open(source)
             format_item = function(path)
                 return path_label(path, session.source) .. (session.draft[path] and "" or " (create)")
             end,
+            preview = function(path)
+                local doc = session.draft[path]
+                local function count(key)
+                    return doc and type(doc[key]) == "table" and #doc[key] or 0
+                end
+                return {
+                    path,
+                    doc and ("Schema version: " .. tostring(doc.version)) or "New preset document",
+                    doc
+                            and ("Configure: " .. count("configurePresets") .. "  Build: " .. count("buildPresets") .. "  Test: " .. count(
+                                "testPresets"
+                            ))
+                        or "Created when the draft is applied.",
+                }
+            end,
         }, function(choice)
             if choice then
                 callback(choice)
@@ -271,7 +388,40 @@ function M.open(source)
         for _, preset in ipairs(presets.visible(session.graph, "configure")) do
             result[#result + 1] = preset.name
         end
+        table.sort(result)
         return result
+    end
+    local function choose_configure(current, callback)
+        local by_name = {}
+        for _, row in ipairs(session:rows("configure")) do
+            by_name[row.raw.name] = row
+        end
+        view:select(configure_names(), {
+            prompt = "Configure preset",
+            initial = current,
+            format_item = function(name)
+                local row = by_name[name]
+                local summary = row and row.summary or {}
+                return name
+                    .. (summary.configuration and (" · " .. summary.configuration) or "")
+                    .. (summary.generator and (" · " .. summary.generator) or "")
+            end,
+            preview = function(name)
+                local row = by_name[name]
+                if not row then
+                    return name
+                end
+                local lines = { name, path_label(row.raw._file_path, session.source) }
+                if type(row.raw.displayName) == "string" then
+                    lines[#lines + 1] = row.raw.displayName
+                end
+                vim.list_extend(lines, summary_lines(row, session.source))
+                if type(row.raw.description) == "string" then
+                    lines[#lines + 1] = row.raw.description
+                end
+                return lines
+            end,
+        }, callback)
     end
     local function add()
         choose_file(function(dest)
@@ -295,7 +445,7 @@ function M.open(source)
                     draft.generator, draft.binaryDir = "Ninja", "${sourceDir}/build/${presetName}"
                     return finish(draft)
                 end
-                view:select(configure_names(), { prompt = "Configure preset" }, function(choice)
+                choose_configure(nil, function(choice)
                     if not choice then
                         return
                     end
@@ -342,12 +492,62 @@ function M.open(source)
             base = session.source,
             dialect = "cmake",
         }
-        if field_kind == "configure" then
-            options.kind = "text"
-            options.choices = configure_names()
+        if field_kind == "configure" and not force_json then
+            choose_configure(displayed, function(choice)
+                if choice then
+                    report(session:edit(row, key, choice))
+                end
+            end)
+            return
         elseif field_kind == "configuration" then
             options.kind = "text"
-            options.choices = { "Debug", "Release", "RelWithDebInfo", "MinSizeRel" }
+            local configurations = row.summary.configurations
+            options.choices = configurations and vim.split(configurations, ";", { plain = true, trimempty = true })
+                or { "Debug", "Release", "RelWithDebInfo", "MinSizeRel" }
+            if row.summary.configuration and not vim.tbl_contains(options.choices, row.summary.configuration) then
+                table.insert(options.choices, 1, row.summary.configuration)
+            end
+            if not force_json then
+                local choices = vim.tbl_map(function(value)
+                    return { label = value, value = value }
+                end, options.choices)
+                choices[#choices + 1] = { label = "Custom configuration…", custom = true }
+                local initial
+                for _, choice in ipairs(choices) do
+                    if choice.value ~= nil and choice.value == (displayed or row.summary.configuration) then
+                        initial = choice
+                    end
+                end
+                view:select(choices, {
+                    prompt = "Build configuration",
+                    initial = initial,
+                    format_item = function(choice)
+                        return choice.label
+                    end,
+                    preview = function(choice)
+                        return choice.custom and "Enter a custom CMake configuration name"
+                            or {
+                                "Configuration: " .. choice.value,
+                                "Configure: " .. tostring(row.summary.configure or "—"),
+                                "Build directory: " .. tostring(row.summary.binary_dir or "—"),
+                            }
+                    end,
+                }, function(choice)
+                    if not choice then
+                        return
+                    end
+                    if choice.custom then
+                        view:input_field(options, function(text)
+                            local ok, err = session:edit(row, key, text ~= "" and text or nil)
+                            report(ok, err)
+                            return ok, err
+                        end)
+                    else
+                        report(session:edit(row, key, choice.value))
+                    end
+                end)
+                return
+            end
         end
         if not force_json and (key == "cacheVariables" or key == "environment") then
             local original = type(raw) == "table" and vim.deepcopy(raw) or vim.empty_dict()
@@ -360,23 +560,20 @@ function M.open(source)
                 local current = effective[name]
                 local function typed(type_name)
                     local value = current
-                    if type(current) == "table" then value = current.value end
+                    if type(current) == "table" then
+                        value = current.value
+                    end
                     if value == vim.NIL then
                         value = nil
                     end
-                    local input = vim.tbl_extend(
-                        "force",
-                        {},
-                        options,
-                        {
-                            label = name,
-                            value = value == nil and "" or tostring(value),
-                            kind = type_name == "PATH" and "directory"
-                                or type_name == "FILEPATH" and "file"
-                                or type_name == "BOOL" and "boolean"
-                                or "text",
-                        }
-                    )
+                    local input = vim.tbl_extend("force", {}, options, {
+                        label = name,
+                        value = value == nil and "" or tostring(value),
+                        kind = type_name == "PATH" and "directory"
+                            or type_name == "FILEPATH" and "file"
+                            or type_name == "BOOL" and "boolean"
+                            or "text",
+                    })
                     if value == false then
                         input.value = "false"
                     end
@@ -420,7 +617,13 @@ function M.open(source)
                     end)
                 end
             end
-            view:select(choices, { prompt = key }, function(choice)
+            view:select(choices, {
+                prompt = key,
+                preview = function(choice)
+                    return choice == "Add variable…" and "Create a new variable"
+                        or { choice, printable(effective[choice]) }
+                end,
+            }, function(choice)
                 if choice == "Add variable…" then
                     view:input_field({ label = "Variable name" }, function(name)
                         if name == "" then
@@ -692,7 +895,9 @@ function M.open(source)
         group = view.group,
         callback = function()
             place()
-            view:focus(panel)
+            if view.dialogs == 0 then
+                view:focus(panel)
+            end
             redraw()
         end,
     })

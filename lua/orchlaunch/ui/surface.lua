@@ -36,18 +36,28 @@ function M.pad(value, width)
 end
 
 function M.wrap(value, width)
-    local lines, line = {}, ""
-    for word in tostring(value or ""):gmatch("%S+") do
-        local joined = line == "" and word or (line .. " " .. word)
-        if line ~= "" and vim.fn.strdisplaywidth(joined) > width then
-            lines[#lines + 1] = line
-            line = word
-        else
-            line = joined
+    width = math.max(1, width)
+    local lines, remaining = {}, tostring(value or "")
+    while vim.fn.strdisplaywidth(remaining) > width do
+        local low, high = 1, vim.fn.strchars(remaining)
+        while low < high do
+            local middle = math.floor((low + high + 1) / 2)
+            if vim.fn.strdisplaywidth(vim.fn.strcharpart(remaining, 0, middle)) <= width then
+                low = middle
+            else
+                high = middle - 1
+            end
         end
+        local part = vim.fn.strcharpart(remaining, 0, low)
+        local boundary = part:match("^.*()%s")
+        if boundary and boundary > 1 then
+            part = part:sub(1, boundary)
+        end
+        lines[#lines + 1] = part
+        remaining = remaining:sub(#part + 1)
     end
-    if line ~= "" then
-        lines[#lines + 1] = line
+    if remaining ~= "" then
+        lines[#lines + 1] = remaining
     end
     return lines
 end

@@ -25,14 +25,15 @@ end
 
 -- ---- 1. opens a floating window with formatted labels -------------------------
 local picked, picked_idx = "unset", nil
-picker.select(
-    { { name = "alpha" }, { name = "beta" }, { name = "gamma" } },
-    { prompt = "Pick one:", format_item = function(item) return item.name end },
-    function(choice, idx)
-        picked = choice and choice.name or nil
-        picked_idx = idx
-    end
-)
+picker.select({ { name = "alpha" }, { name = "beta" }, { name = "gamma" } }, {
+    prompt = "Pick one:",
+    format_item = function(item)
+        return item.name
+    end,
+}, function(choice, idx)
+    picked = choice and choice.name or nil
+    picked_idx = idx
+end)
 vim.wait(100)
 local win = find_picker_win()
 h.check("picker opens a floating window", win ~= nil)
@@ -47,7 +48,11 @@ if win then
         end
         title = table.concat(parts)
     end
-    h.check("prompt is shown in the window title", type(title) == "string" and title:find("Pick one", 1, true) ~= nil, vim.inspect(title))
+    h.check(
+        "prompt is shown in the window title",
+        type(title) == "string" and title:find("Pick one", 1, true) ~= nil,
+        vim.inspect(title)
+    )
     h.eq("the first item is highlighted", vim.api.nvim_win_get_cursor(win)[1], 1)
 
     -- ---- 2. j moves down, <CR> selects the highlighted item ---------------------
@@ -93,6 +98,41 @@ picker.select({}, { prompt = "Empty:" }, function(choice)
 end)
 h.eq("empty list calls back with nil", empty, nil)
 h.check("no window opens for an empty list", find_picker_win() == nil)
+
+-- Long entries remain readable in a compact responsive preview.
+local long = "/tmp/" .. string.rep("nested folder/", 12) .. "project"
+local picked_long, picked_long_idx
+vim.o.columns, vim.o.lines = 120, 40
+local modal = picker.open({ "First", long, "Third" }, {
+    prompt = "Choose source",
+    initial = long,
+}, function(choice, idx)
+    picked_long, picked_long_idx = choice, idx
+end)
+h.check("long label has a preview pane", modal.panes.details.win ~= nil)
+h.check("picker is a compact modal", modal.panes.list.box.width + modal.panes.details.box.width < vim.o.columns)
+h.eq("initial selection honors current value", vim.api.nvim_win_get_cursor(modal.panes.list.win)[1], 2)
+local wrapped = require("orchlaunch.ui.surface").wrap(long, 25)
+h.eq("preview wrapping preserves the complete path including spaces", table.concat(wrapped), long)
+vim.o.columns, vim.o.lines = 60, 20
+vim.api.nvim_exec_autocmds("VimResized", {})
+h.check("narrow viewport stacks the preview below the list", modal.panes.details.box.row > modal.panes.list.box.row)
+h.check("narrow picker keeps focus", vim.api.nvim_get_current_win() == modal.panes.list.win)
+feed("/")
+local input = vim.api.nvim_get_current_buf()
+h.eq("filter opens the shared input", vim.bo[input].filetype, "orchlaunch-input")
+vim.cmd.stopinsert()
+vim.api.nvim_buf_set_lines(input, 0, -1, false, { "Third" })
+for _, mapping in ipairs(vim.api.nvim_buf_get_keymap(input, "n")) do
+    if mapping.lhs == "<CR>" then
+        mapping.callback()
+    end
+end
+vim.wait(100)
+h.eq("filter reduces matching entries", vim.api.nvim_buf_get_lines(modal.panes.list.buf, 0, -1, false), { "Third" })
+feed("<CR>")
+h.eq("filtered selection returns original item", picked_long, "Third")
+h.eq("filtered selection returns original index", picked_long_idx, 3)
 
 -- ---- 6. ui.picker = "select" routes to vim.ui.select --------------------------
 require("orchlaunch.options").setup({ ui = { picker = "select" } })

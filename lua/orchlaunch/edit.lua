@@ -351,7 +351,7 @@ function M.open(file_type, entry_name, opts)
         if #available == 1 then
             return M.open(available[1], entry_name, opts)
         end
-        vim.ui.select(available, {
+        require("orchlaunch.ui.picker").select(available, {
             prompt = "Open which configuration file?",
             format_item = function(key)
                 return FILES[key].label
@@ -380,7 +380,7 @@ function M.open(file_type, entry_name, opts)
             for _, entry in ipairs(entries) do
                 items[#items + 1] = { name = entry.name, label = entry.label }
             end
-            vim.ui.select(items, {
+            require("orchlaunch.ui.picker").select(items, {
                 prompt = "Open which entry?",
                 format_item = function(item)
                     return item.label
@@ -569,7 +569,7 @@ function M.new(config_type)
                     end
                     local items = vim.list_extend({}, remaining)
                     items[#items + 1] = "<done>"
-                    vim.ui.select(items, {
+                    require("orchlaunch.ui.picker").select(items, {
                         prompt = ("Add a child to %q (%d selected):"):format(name, #chosen),
                     }, function(child)
                         if not child then
@@ -640,7 +640,7 @@ function M.new(config_type)
     if config_type then
         do_create(config_type)
     else
-        vim.ui.select(types, { prompt = "Create new:" }, function(choice)
+        require("orchlaunch.ui.picker").select(types, { prompt = "Create new:" }, function(choice)
             if choice then
                 do_create(choice)
             end

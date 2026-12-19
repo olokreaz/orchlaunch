@@ -57,6 +57,7 @@ end
 
 function Session:reload()
     self.graph = presets.discover(self.source)
+    self.row_cache = {}
     self.source = self.graph.root
     self.snapshots, self.original, self.draft = {}, {}, {}
     for file, document in pairs(self.graph.documents) do
@@ -73,6 +74,7 @@ end
 
 function Session:refresh()
     self.graph = presets.discover(self.source, self.draft)
+    self.row_cache = {}
     for file, document in pairs(self.graph.documents) do
         if not self.draft[file] then
             self.snapshots[file] = read(file) or false
@@ -112,20 +114,94 @@ function Session:changed()
     return files
 end
 
-function Session:rows(kind, file, query)
-    local rows = {}
-    query = (query or ""):lower()
-    for _, preset in ipairs(self.graph[kind] or {}) do
-        local haystack = (preset.name .. " " .. (preset.displayName or "") .. " " .. preset._file_path):lower()
-        if (not file or preset._file_path == file) and haystack:find(query, 1, true) then
-            local resolved, err = presets.resolve(self.graph, kind, preset.name)
-            rows[#rows + 1] = { raw = preset, effective = resolved, error = err, kind = kind }
+local function cache_value(preset, key)
+    local value = type(preset.cacheVariables) == "table" and preset.cacheVariables[key] or nil
+    if type(value) == "table" then
+        value = value.value
+    end
+    return type(value) == "string" and value or nil
+end
+
+-- Resolve the relationship against the draft graph, including inherited
+-- configurePreset and configuration values, without relying on the active
+-- OrchLaunch build profile.
+function Session:summary(row)
+    local value = row.effective or row.raw
+    local configure_name = row.kind == "configure" and value.name or value.configurePreset
+    if row.kind == "workflow" and type(value.steps) == "table" then
+        local first = value.steps[1]
+        configure_name = type(first) == "table" and first.type == "configure" and first.name or nil
+    end
+    configure_name = type(configure_name) == "string" and configure_name or nil
+    local configure = configure_name and presets.resolve(self.graph, "configure", configure_name) or nil
+    local summary = {
+        configure = configure_name,
+        configuration = type(value.configuration) == "string" and value.configuration
+            or (configure and cache_value(configure, "CMAKE_BUILD_TYPE")),
+        generator = configure and configure.generator,
+        targets = value.targets,
+        architecture = configure and configure.architecture,
+        jobs = value.jobs,
+        steps = value.steps,
+    }
+    if type(summary.architecture) == "table" then
+        summary.architecture = summary.architecture.value
+    end
+    if configure then
+        summary.configurations = cache_value(configure, "CMAKE_CONFIGURATION_TYPES")
+        if type(configure.binaryDir) == "string" then
+            local parent = vim.fn.environ()
+            local environment = presets.environment(configure, self.source, parent)
+            local binary = presets.expand(configure.binaryDir, {
+                source_dir = self.source,
+                source_parent_dir = vim.fs.dirname(self.source),
+                source_dir_name = vim.fs.basename(self.source),
+                preset_name = configure.name,
+                file_dir = presets.file_dir(configure, "binaryDir") or self.source,
+                generator = configure.generator,
+                env = vim.tbl_extend("force", parent, environment),
+                penv = vim.fn.environ(),
+            })
+            if not config.is_absolute(binary) and not binary:find("%$", 1) then
+                binary = vim.fs.joinpath(self.source, binary)
+            end
+            summary.binary_dir = binary
         end
     end
-    table.sort(rows, function(a, b)
-        return a.raw.name < b.raw.name
-    end)
-    return rows
+    return summary
+end
+
+function Session:rows(kind, file, query)
+    local cached = self.row_cache[kind]
+    if not cached then
+        cached = {}
+        for _, preset in ipairs(self.graph[kind] or {}) do
+            local resolved, err = presets.resolve(self.graph, kind, preset.name)
+            local row = { raw = preset, effective = resolved, error = err, kind = kind }
+            row.summary = self:summary(row)
+            row.search_text = table
+                .concat({
+                    preset.name,
+                    tostring(preset.displayName or ""),
+                    preset._file_path,
+                    tostring(row.summary.configure or ""),
+                    tostring(row.summary.configuration or ""),
+                    tostring(row.summary.generator or ""),
+                    tostring(row.summary.binary_dir or ""),
+                    row.summary.targets and vim.json.encode(row.summary.targets) or "",
+                }, " ")
+                :lower()
+            cached[#cached + 1] = row
+        end
+        table.sort(cached, function(a, b)
+            return a.raw.name < b.raw.name
+        end)
+        self.row_cache[kind] = cached
+    end
+    query = (query or ""):lower()
+    return vim.tbl_filter(function(row)
+        return (not file or row.raw._file_path == file) and row.search_text:find(query, 1, true) ~= nil
+    end, cached)
 end
 
 local minimum = { configure = 1, build = 2, test = 2, package = 6, workflow = 6 }

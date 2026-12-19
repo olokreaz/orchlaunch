@@ -159,11 +159,26 @@ function M.new(opts)
     end
 
     function self:input(options, callback)
-        self:dialog(vim.ui.input, { options }, callback)
+        return self:input_field({ label = options.prompt, value = options.default }, function(value)
+            callback(value)
+            return true
+        end)
     end
 
     function self:select(items, options, callback)
-        self:dialog(vim.ui.select, { items, options }, callback)
+        local release = self:hold_focus()
+        local ok, picker = pcall(require("orchlaunch.ui.picker").open, items, options, function(item, index, restore)
+            local success, err = pcall(callback, item, index)
+            release(restore)
+            if not success then
+                error(err, 0)
+            end
+        end)
+        if not ok then
+            release()
+            error(picker, 0)
+        end
+        return picker
     end
 
     function self:input_field(options, callback)

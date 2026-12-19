@@ -79,7 +79,7 @@ function M.open(opts, submit, on_close)
         role = opts.role or "Normal",
         highlight = opts.highlight,
         editable = true,
-        zindex = 65,
+        zindex = opts.zindex or 75,
         border = "rounded",
         title = " " .. (opts.label or "Value") .. " ",
         footer = " Tab complete   Enter save   Esc cancel ",
@@ -132,7 +132,9 @@ function M.open(opts, submit, on_close)
             return
         end
         closed = true
-        vim.cmd.stopinsert()
+        if api.nvim_get_current_win() == popup.win then
+            vim.cmd.stopinsert()
+        end
         api.nvim_del_augroup_by_id(group)
         fields[popup.buf] = nil
         popup:close()

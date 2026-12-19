@@ -70,9 +70,10 @@ Development roadmap: [C/C++ Project Manager](FUTURES.md) and
   viewer.
 - **Keyboard-driven pickers** — every choice (run configurations, CMake
   profiles/presets, targets, toolchains, tools, the `<leader>o` menu) opens a
-  dependency-free floating list driven by `j`/`k`, Enter and Esc; set
-  `ui.picker = "select"` to route through `vim.ui.select`
-  (telescope/snacks/fzf-lua/dressing) instead.
+  compact floating list driven by `j`/`k`, Enter and Esc, with filtering
+  and a responsive preview for longer choices. The explicit
+  `ui.picker = "select"` option delegates top-level choices to
+  `vim.ui.select`. Nested workspace dialogs use the shared OrchLaunch UI.
 - **Buffer-based editing** — the `.orch/*.json` files are edited as **plain
   JSON buffers** with highlighting, folding and your own plugins; all state is
   plain JSON on disk.
