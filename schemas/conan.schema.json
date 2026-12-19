@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/conan.schema.json",
+  "title": "OrchLaunch Conan settings",
+  "description": "Project-local Conan 2 recipe, output directory, profiles and command-line overrides.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference for editor support."
+    },
+    "manifest": {
+      "type": "string",
+      "description": "Explicit recipe or recipe directory. Accepts conanfile.txt or conanfile.py and OrchLaunch path macros. Omit or clear for automatic discovery.",
+      "examples": ["${workspace}/conanfile.py", "${sourceDir}/conanfile.txt", "${cmake_dir}/conanfile.py"]
+    },
+    "output": {
+      "type": "string",
+      "description": "Conan install output folder. Relative paths start at the selected recipe directory.",
+      "default": "${conanfiledir}/build/conan",
+      "examples": ["${buildDir}/conan", "${conanfiledir}/build/conan"]
+    },
+    "host": {
+      "type": "string",
+      "description": "Conan host profile name or path used for the target packages.",
+      "default": "default"
+    },
+    "build": {
+      "type": "string",
+      "description": "Conan build profile name or path used for build tools.",
+      "default": "default"
+    },
+    "host_settings": {
+      "type": "object",
+      "description": "Host settings overrides passed to Conan via -s:h.",
+      "additionalProperties": { "type": "string" },
+      "properties": {
+        "build_type": { "type": "string", "examples": ["Debug", "Release", "RelWithDebInfo", "MinSizeRel"] },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "compiler": { "type": "string" },
+        "compiler.version": { "type": "string" },
+        "compiler.cppstd": { "type": "string" }
+      }
+    },
+    "profile_options": {
+      "type": "object",
+      "description": "Project-local dependency option overrides for the selected Conan host and build contexts, passed through -o:h and -o:b.",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "$ref": "#/definitions/options" },
+        "build": { "$ref": "#/definitions/options" }
+      }
+    }
+  },
+  "definitions": {
+    "options": {
+      "type": "object",
+      "description": "Conan reference pattern and option name mapped to a command-line value.",
+      "additionalProperties": { "type": "string", "examples": ["True", "False"] },
+      "examples": [{ "fmt/*:shared": "True" }]
+    }
+  }
+}

@@ -936,9 +936,23 @@ first when both are enabled.
 
 #### Conan 2
 
-- **Manifest** uses `conanfile.txt`. The workspace can create it with
-  `CMakeDeps` and `CMakeToolchain`, and can edit host, tool and test
-  requirements. Review the diff before applying changes.
+- **Recipe** supports both `conanfile.txt` and `conanfile.py`. Existing
+  recipes are auto-discovered near the active CMake source directory. When
+  both exist in the same directory, the text recipe is the initial default
+  for compatibility. Settings → Recipe format selects the file explicitly;
+  Manifest path also accepts either filename or its directory. On an empty
+  project, Create Conan recipe opens a format picker. Both templates support
+  `CMakeDeps` and `CMakeToolchain`.
+- **Python editing** uses Python's AST without importing the recipe. A host,
+  build or test requirement declared as a literal class attribute or literal
+  call in `requirements()` / `build_requirements()` can be staged, updated or
+  removed, including conditional branches with an unambiguous source location.
+  Literal `default_options` are editable and comments and unrelated methods
+  are preserved. Computed or ambiguous declarations can be inspected with
+  `g` and opened at their source location; graph-only dependencies have
+  read-only declarations. Profile option overrides can configure them.
+  The preview displays a source diff. Apply reparsed source with `w`, and
+  install with `i`. Switching recipes requires applying or discarding a draft.
 - **Catalogue** merges the Conan cache and configured enabled remotes using
   `conan list --format=json`. Select a remote or the local cache in Settings.
   The recipe panel can query metadata and option definitions through Conan
@@ -950,8 +964,12 @@ first when both are enabled.
   prereleases, recipe revisions and lockfiles. The workspace skips automatic
   version edits when `conan.lock` exists.
 - **Profiles** offers separate host and build choices, resolved settings
-  from `conan profile show --format=json`, and session-local host overrides.
-  Settings can add remotes and enable or disable existing remotes.
+  from `conan profile show --format=json`, persistent host settings and
+  host/build dependency option overrides (for example `fmt/*:shared=True`).
+  Clear an option value to remove its override. These settings are stored in
+  `.orch/conan.json` or `.orch-conan.json` for standalone projects and are
+  passed to Conan as `-s:h`, `-o:h` and `-o:b`. Both files have JSON Schema
+  completion. Settings can add remotes and enable or disable existing remotes.
 - **Installation and graph** use `conan install` and `conan graph info` with
   JSON output. Progress and errors stream to the log. The graph displays
   direct edges with expandable transitive nodes. Only a successful project

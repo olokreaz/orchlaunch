@@ -95,6 +95,7 @@ CTest и LLVM-интеграций.
 
 ## Dependency management
 - [x] Conan 2 и vcpkg: общий Dependency Workspace, поиск, редактирование manifest, версии, options/features, установка и граф зависимостей
+- [x] Conan: выбор и создание `conanfile.txt` / `conanfile.py`, AST-редактирование literal requirements/default_options, просмотр динамических зависимостей через граф, сохраняемые host/build profiles и overrides
 - [x] UI с NUI/native floats, preview и применение изменений, package-manager profiles и settings
 - [x] Привязка workspace к source directory активного CMake-профиля
 

@@ -54,6 +54,10 @@ function M.mappings()
     add("toolchain", true)
     add("cmake_settings")
     add("language_engine", true)
+    mappings[#mappings + 1] = {
+        fileMatch = { "**/.orch/conan.json", "**/.orch-conan.json" },
+        url = file_url(vim.fs.joinpath(schema_dir, "conan.schema.json")),
+    }
     return mappings
 end
 
@@ -67,6 +71,7 @@ function M.github_urls()
         cmake_settings = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/cmake_settings.schema.json",
         settings = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/settings.schema.json",
         language_engine = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/language_engine.schema.json",
+        conan = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/conan.schema.json",
     }
 end
 
@@ -81,6 +86,7 @@ local function is_orch_buffer(bufnr)
         return false
     end
     return vim.fs.normalize(name):find("/%.orch/") ~= nil or require("orchlaunch.global").is_file(name)
+        or vim.fs.basename(name) == ".orch-conan.json"
 end
 
 --- Gets the schema key for a buffer (run_configurations, external_tools, etc.)
@@ -97,6 +103,7 @@ local function get_schema_key(bufnr)
     if filename == "breakpoints.json" then return "breakpoints" end
     if filename == "settings.json" then return "settings" end
     if filename == "language_engine.json" then return "language_engine" end
+    if filename == "conan.json" or filename == ".orch-conan.json" then return "conan" end
     return nil
 end
 

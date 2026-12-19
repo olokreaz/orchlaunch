@@ -2,6 +2,7 @@
 import ast
 import io
 import json
+import math
 import re
 import sys
 import tokenize
@@ -40,6 +41,10 @@ class Recipe:
                            or (isinstance(b, ast.Attribute) and b.attr == "ConanFile"
                                and isinstance(b.value, ast.Name) and b.value.id in modules) for b in n.bases)]
         self.cls = classes[0] if len(classes) == 1 else None
+        if self.cls and any(isinstance(n, ast.ClassDef) and n is not self.cls
+                            and any(isinstance(b, ast.Name) and b.id == self.cls.name for b in n.bases)
+                            for n in self.tree.body):
+            self.cls = None
         self.attrs, self.methods, self.entries, self.options = {}, {}, [], {}
         self.dynamic = set()
         if self.cls:
@@ -209,7 +214,7 @@ class Recipe:
     def class_position(self):
         node = self.cls.body[0]
         if node.lineno == self.cls.lineno:
-            raise ValueError("Expand the one-line ConanFile class before adding declarations.")
+            raise ValueError("One-line class requires a source expansion.")
         if isinstance(node, ast.Expr) and literal(node.value) is not None:
             if len(self.cls.body) == 1:
                 position = self.starts[node.end_lineno]
@@ -220,6 +225,18 @@ class Recipe:
         return self.starts[row - 1], self.indent(row), b""
 
     def insert_class(self, statement):
+        first = self.cls.body[0]
+        if first.lineno == self.cls.lineno:
+            # Convert only the inline suite to an indented suite. Preserve
+            # the original statements and a possible leading docstring.
+            position = self.span(first)[0]
+            indent = self.indent(self.cls.lineno) + b"    "
+            if isinstance(first, ast.Expr) and literal(first.value) is not None:
+                end = self.starts[self.cls.body[-1].end_lineno]
+                prefix = b"" if self.raw[:end].endswith(b"\n") else self.nl
+                return [(position, position, self.nl + indent),
+                        (end, end, prefix + indent + statement + self.nl)]
+            return [(position, position, self.nl + indent + statement + self.nl + indent)]
         position, indent, prefix = self.class_position()
         return [(position, position, prefix + indent + statement + self.nl)]
 
@@ -228,9 +245,12 @@ class Recipe:
         if not method:
             if len(self.cls.bases) != 1:
                 raise ValueError("Add the requirement in the recipe's inherited method first.")
-            position, indent, prefix = self.class_position()
-            return [(position, position, prefix + indent + b"def " + METHODS[section].encode() + b"(self):" + self.nl
-                     + indent + b"    " + call + self.nl + self.nl)]
+            first = self.cls.body[0]
+            indent = self.indent(first.lineno)
+            if first.lineno == self.cls.lineno:
+                indent += b"    "
+            return self.insert_class(b"def " + METHODS[section].encode() + b"(self):" + self.nl
+                                     + indent + b"    " + call + self.nl)
         if isinstance(method, ast.AsyncFunctionDef):
             raise ValueError("Edit the asynchronous method in the recipe.")
         body = method.body
@@ -286,7 +306,9 @@ class Recipe:
                     encoded = self.quote_like(node, value)
                 elif type(node.value) in (int, float):
                     try:
-                        encoded = repr(type(node.value)(value)).encode()
+                        numeric = type(node.value)(value)
+                        if type(numeric) is not float or math.isfinite(numeric):
+                            encoded = repr(numeric).encode()
                     except ValueError:
                         pass
                 return [(*self.span(node), encoded)]
@@ -324,8 +346,12 @@ class Recipe:
 def main():
     request = json.load(sys.stdin)
     recipe = Recipe(request["source"])
-    source = recipe.apply(recipe.edit(request["change"])) if request.get("change") else request["source"]
-    print(json.dumps({"source": source, "analysis": Recipe(source).analysis()}, ensure_ascii=False))
+    source = request["source"]
+    if request.get("change"):
+        source = recipe.apply(recipe.edit(request["change"]))
+        recipe = Recipe(source)
+        compile(recipe.source, "<conanfile.py>", "exec")
+    print(json.dumps({"source": source, "analysis": recipe.analysis()}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

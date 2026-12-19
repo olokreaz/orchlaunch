@@ -130,19 +130,15 @@ for _, dir in ipairs({ folder, root .. "/.orch" }) do
         "inactive_regions",
     })
     complete(engine, '{"cpp":{"completion":{@}}}', { "enabled", "ranking", "filters", "auto_include", "menu" })
-    complete(
-        engine,
-        '{"cpp":{"completion":{"ranking":{@}}}}',
-        {
-            "project_symbols",
-            "local_variables",
-            "class_members",
-            "standard_library",
-            "external_libraries",
-            "mode",
-            "adaptive",
-        }
-    )
+    complete(engine, '{"cpp":{"completion":{"ranking":{@}}}}', {
+        "project_symbols",
+        "local_variables",
+        "class_members",
+        "standard_library",
+        "external_libraries",
+        "mode",
+        "adaptive",
+    })
     complete(engine, '{"cpp":{"completion":{"ranking":{"mode":@}}}}', { "static", "adaptive" })
     complete(
         engine,
@@ -164,6 +160,11 @@ for _, dir in ipairs({ folder, root .. "/.orch" }) do
     complete(engine, '{"cpp":{"settings":{"Diagnostics":{"ClangTidy":{@}}}}}', { "Add", "Remove" })
     complete(engine, '{"cpp":{"initialize_options":{@}}}', { "clangdFileStatus", "fallbackFlags" })
     complete(engine, '{"cpp":{"args":[@]}}', { "--background-index", "--clang-tidy" })
+end
+for _, path in ipairs({ root .. "/.orch/conan.json", root .. "/.orch-conan.json" }) do
+    complete(path, "{@}", { "manifest", "output", "host", "build", "host_settings", "profile_options" })
+    complete(path, '{"profile_options":{@}}', { "host", "build" })
+    complete(path, '{"host_settings":{"build_type":@}}', { "Debug", "Release" })
 end
 client:stop()
 h.done("settings JSON completion")

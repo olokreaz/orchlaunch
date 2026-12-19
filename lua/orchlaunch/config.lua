@@ -200,6 +200,7 @@ function M.with_schema_ref(path, data)
         return data
     end
     local key = vim.fs.basename(path):gsub("%.json$", "")
+    if key == ".orch-conan" then key = "conan" end
     local url = require("orchlaunch.schemas").github_urls()[key]
     if not url then
         return data

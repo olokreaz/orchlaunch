@@ -122,6 +122,34 @@ h.eq(
     false
 )
 
+local inline_path = root .. "/inline.py"
+h.write(inline_path, "\239\187\191from conan import ConanFile\nclass Recipe(ConanFile): pass")
+local inline = manifest.open(inline_path)
+h.check("one-line recipe supports new requirements", manifest.edit(inline, { kind = "add", reference = "fmt/11.0.2" }))
+h.check("BOM preserved for inline recipe", manifest.text(inline):sub(1, 3) == "\239\187\191")
+h.contains("inline class expanded without losing body", manifest.text(inline), "\n    pass")
+local docstring_path = root .. "/docstring.py"
+h.write(docstring_path, 'from conan import ConanFile\nclass Recipe(ConanFile): "recipe documentation"\n')
+local docstring = manifest.open(docstring_path)
+h.check("one-line docstring recipe can be edited", manifest.edit(docstring, { kind = "add", reference = "fmt/11.0.2" }))
+h.contains(
+    "class docstring remains first statement",
+    manifest.text(docstring),
+    '\n    "recipe documentation"\n    requires'
+)
+local inherited_path = root .. "/inherited.py"
+h.write(
+    inherited_path,
+    "from conan import ConanFile\nclass Base(ConanFile):\n    requires = 'fmt/10.2.1'\nclass Derived(Base):\n    pass\n"
+)
+local inherited = manifest.open(inherited_path)
+h.eq("custom inheritance is not mistaken for single concrete recipe", inherited.analysis.editable, false)
+h.eq(
+    "custom inheritance requires graph or manual editor",
+    manifest.edit(inherited, { kind = "add", reference = "fmt/11.0.2" }),
+    false
+)
+
 vim.cmd.cd(root)
 local adapter = require("orchlaunch.dependencies.backends.conan")
 local backend, doc = adapter.open()

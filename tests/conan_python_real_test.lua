@@ -116,4 +116,12 @@ h.check(
 )
 h.check("clearing profile option removes explicit override", reopened:set_profile_option("host", "sample/*:shared", ""))
 h.check("removed option no longer passed", not vim.tbl_contains(reopened:argv("graph"), "-o:h=sample/*:shared=True"))
+local default_profile = vim.trim(vim.system({ conan, "profile", "path", "default" }, { text = true }):wait().stdout)
+h.write(root .. "/cache/profiles/release", h.read(default_profile))
+reopened.profiles_list = { "default", "release" }
+h.check("host profile can be selected", reopened:profiles()[1].set("release"))
+h.check("build profile can be selected independently", reopened:profiles()[2].set("release"))
+local persisted = require("orchlaunch.dependencies.backends.conan").open()
+h.eq("host profile selection survives reopen", persisted.host, "release")
+h.eq("build profile selection survives reopen", persisted.build, "release")
 h.done("real Conan 2 Python graph and install")

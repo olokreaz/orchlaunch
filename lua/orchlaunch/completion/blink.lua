@@ -27,7 +27,7 @@ function source:enabled()
     local field = require("orchlaunch.ui.input").field(vim.api.nvim_get_current_buf())
     if field then return field.backend == "blink" end
     local name = vim.api.nvim_buf_get_name(0)
-    return (name:find("/%.orch/") ~= nil or require("orchlaunch.global").is_file(name)) and name:match("%.json$") ~= nil
+    return (name:find("/%.orch/") ~= nil or require("orchlaunch.global").is_file(name) or vim.fs.basename(name) == ".orch-conan.json") and name:match("%.json$") ~= nil
 end
 
 function source:get_trigger_characters()

@@ -514,6 +514,7 @@ function M:profiles()
         return {
             label = label, value = self[field], choices = #self.profiles_list > 0 and choices(self.profiles_list) or nil,
             set = function(value)
+                if self[field] == value then return true end
                 local settings = { [field] = value }
                 if field == "host" then settings.host_settings = vim.empty_dict() end
                 local ok, err = paths.save_fields(self.project, settings)
@@ -639,7 +640,7 @@ function M:settings(document)
     if document and document.exists then
         rows[#rows + 1] = { label = "Open " .. vim.fs.basename(self.path), value = self.path, file = self.path }
         if document.format == "python" then
-            rows[#rows + 1] = { label = "Recipe analysis", value = document.parse_error or (document.analysis and document.analysis.editable and "Static declarations" or "Graph only"),
+            rows[#rows + 1] = { label = "Recipe analysis", value = document.parse_error or (document.analysis and document.analysis.editable and "Literal Python declarations" or "Graph only"),
                 description = "Use g to resolve runtime requirements for the selected Conan profiles." }
         end
     end

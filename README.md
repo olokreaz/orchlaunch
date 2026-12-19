@@ -356,8 +356,11 @@ and **Settings** to inspect its sources. Press `1`–`4` to change sections,
 - `p` reviews staged changes, `w` applies them, and `i` installs the saved
   manifest. `L` opens the activity log.
 
-Conan edits `conanfile.txt` and preserves comments, generators and unrelated
-settings. Profiles select the host and build configuration. Settings select
+Conan supports both `conanfile.txt` and `conanfile.py`. Select the recipe
+format in Settings or while creating a recipe. Python literal dependencies and
+`default_options` are edited by source range, preserving comments, generators
+and unrelated methods. Use `g` to resolve dynamically computed dependencies.
+Profiles select and remember host/build profiles and Conan option overrides. Settings select
 configured remotes or the local cache and show the output folder, which
 defaults to `build/conan`. A successful install records the project's resolved
 versions for that profile and output folder.

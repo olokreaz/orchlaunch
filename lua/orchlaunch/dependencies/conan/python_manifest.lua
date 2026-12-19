@@ -24,7 +24,7 @@ local function parse(source, change)
         return nil, "Python 3 is required to edit conanfile.py"
     end
     local ok, result = pcall(function()
-        return vim.system({ python, script }, {
+        return vim.system({ python, "-I", script }, {
             stdin = vim.json.encode({ source = source, change = change }),
             text = true,
         }):wait(5000)
