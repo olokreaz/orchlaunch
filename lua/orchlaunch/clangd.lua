@@ -24,6 +24,8 @@ local CLANGD_FILETYPES = { "c", "cpp", "objc", "objcpp", "cuda", "proto" }
 -- unchanged database is not re-pushed after every configure).
 local last_hash = nil
 local last_binary_dir = nil
+local last_options_hash = nil
+local managed_header_arg, original_header_args
 
 -- Clients that already received the current commands via `push` (one push per
 -- client; a restart creates a new client id, so the guard never blocks a
@@ -180,6 +182,19 @@ function M.start_config(changes)
         end
     end
 
+    if type(base.cmd) == "table" then
+        if managed_header_arg and vim.tbl_contains(base.cmd, managed_header_arg) then
+            base.cmd = vim.tbl_filter(function(arg) return arg ~= managed_header_arg end, base.cmd)
+            vim.list_extend(base.cmd, original_header_args or {})
+        end
+        managed_header_arg, original_header_args = nil, nil
+        if overrides and overrides.completion and overrides.completion.enabled then
+            original_header_args = vim.tbl_filter(function(arg) return vim.startswith(arg, "--header-insertion=") end, base.cmd)
+            base.cmd = vim.tbl_filter(function(arg) return not vim.startswith(arg, "--header-insertion=") end, base.cmd)
+            managed_header_arg = "--header-insertion=" .. (overrides.completion.auto_include == false and "never" or "iwyu")
+            base.cmd[#base.cmd + 1] = managed_header_arg
+        end
+    end
     base.init_options = vim.deepcopy(base.init_options or {})
     base.init_options.compilationDatabaseChanges = changes
     return base
@@ -233,7 +248,8 @@ function M.restart(opts)
 
     local hash = hash_changes(changes)
     local clients = vim.lsp.get_clients({ name = "clangd" })
-    local changed = hash ~= last_hash or last_binary_dir ~= cmake.binary_dir()
+    local options_hash = require("orchlaunch.config").stringify(clangd_options())
+    local changed = hash ~= last_hash or last_binary_dir ~= cmake.binary_dir() or options_hash ~= last_options_hash
 
     if not opts.force and #clients > 0 and not changed then
         notify(("clangd already has %d compile command(s); nothing changed"):format(#vim.tbl_keys(changes)), INFO)
@@ -262,6 +278,7 @@ function M.restart(opts)
     end
 
     last_hash = hash
+    last_options_hash = options_hash
     last_binary_dir = cmake.binary_dir()
 
     -- Apply the merged settings (user overrides + commands) once the new
@@ -321,6 +338,9 @@ function M.push(client)
     })
     pushed_clients[client.id] = true
     last_hash = hash_changes(changes)
+    if not clangd_options().completion.enabled and not last_options_hash then
+        last_options_hash = require("orchlaunch.config").stringify(clangd_options())
+    end
     last_binary_dir = cmake.binary_dir()
     return true
 end
@@ -332,6 +352,10 @@ end
 --- (`.orch/language_engine.json`).
 ---@param opts? { force?: boolean }
 ---@return boolean
+function M.options_changed()
+    return last_options_hash ~= require("orchlaunch.config").stringify(clangd_options())
+end
+
 function M.sync(opts)
     if not state.is_loaded() then
         return false

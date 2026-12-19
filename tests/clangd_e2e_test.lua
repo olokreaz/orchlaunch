@@ -37,7 +37,7 @@ h.check("configure succeeded", targets ~= nil, result and result.stderr)
 -- The language-engine JSON document opts the `cpp` engine into the
 -- inactiveRegions extension (high-level sugar).
 h.write(state.orch_dir() .. "/language_engine.json", vim.json.encode({
-    cpp = { inactive_regions = true },
+    cpp = { inactive_regions = true, completion = { enabled = true, auto_include = false } },
 }))
 state.setup(root)
 
@@ -93,6 +93,8 @@ h.check("option capability advertised at initialize", new_client
     and new_client.config.capabilities.textDocument.inactiveRegionsCapabilities.inactiveRegions == true,
     new_client and vim.inspect(new_client.config.capabilities))
 
+h.check("completion policy sets clangd header insertion", new_client and vim.tbl_contains(new_client.config.cmd, "--header-insertion=never"))
+
 -- clangd must push inactive regions for the #if defined(_WIN32) block.
 local got = vim.wait(25000, function()
     return inactive and inactive.regions and #inactive.regions > 0
@@ -107,4 +109,18 @@ if got then
         first and vim.inspect(first))
 end
 
+local request = {
+    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+    position = { line = 3, character = 11 },
+    context = { triggerKind = 1 },
+}
+local response
+if new_client then
+    if vim.fn.has("nvim-0.11") == 1 then
+        response = new_client:request_sync("textDocument/completion", request, 10000, bufnr)
+    else
+        response = new_client.request_sync("textDocument/completion", request, 10000, bufnr)
+    end
+end
+h.check("real clangd returns completion response", response and response.result ~= nil)
 h.done("clangd option e2e")

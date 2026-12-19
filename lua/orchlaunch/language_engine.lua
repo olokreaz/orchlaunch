@@ -7,12 +7,13 @@
 --     -- future: "rust", "python", ...
 --   }
 --
--- Each language's effective configuration is resolved from three layers,
+-- Each language's effective configuration is resolved from four layers,
 -- each overriding the previous one:
 --
 --   1. built-in defaults  (every option present, everything extra OFF);
 --   2. the Lua setup layer (orchlaunch.setup({ language_engine = { cpp = ... } }));
---   3. the project JSON document (.orch/language_engine.json).
+--   3. the global JSON document (orchlaunch/language_engine.json);
+--   4. the project JSON document (.orch/language_engine.json).
 --
 -- The created JSON document is empty on purpose: only explicitly written
 -- values count as overrides, so the file never shadows the setup layer with
@@ -49,6 +50,44 @@ local DEFAULT = {
 }
 
 local setup_overrides = nil
+local completion_defaults = {
+    enabled = false,
+    ranking = {
+        project_symbols = 100,
+        local_variables = 90,
+        class_members = 80,
+        standard_library = 50,
+        external_libraries = 30,
+    },
+    filters = { namespaces = {}, deprecated = true, macros = true },
+    auto_include = true,
+}
+local document_cache = {}
+local function project_document(buf)
+    if not buf then
+        return state.is_loaded() and state.language_engine() or nil
+    end
+    local name = vim.api.nvim_buf_get_name(buf)
+    if name == "" then
+        return nil
+    end
+    local root, orch = require("orchlaunch.project").locate(vim.fs.dirname(name))
+    if not root then
+        return nil
+    end
+    if state.is_loaded() and state.root() == root then
+        return state.language_engine()
+    end
+    local path = vim.fs.joinpath(orch, "language_engine.json")
+    local stat = vim.uv.fs_stat(path)
+    local stamp = stat and (stat.mtime.sec .. ":" .. stat.mtime.nsec .. ":" .. stat.size) or "missing"
+    local entry = document_cache[path]
+    if not entry or entry.stamp ~= stamp then
+        entry = { stamp = stamp, data = require("orchlaunch.config").load(path) or {} }
+        document_cache[path] = entry
+    end
+    return entry.data
+end
 
 --- Deep-merges `overrides` on top of `base`.
 ---@param base table
@@ -58,14 +97,16 @@ local function merge_layer(base, overrides)
     return require("orchlaunch.global").merge(base, overrides)
 end
 
---- The merged RAW configuration for one language: defaults -> setup -> JSON.
+--- The merged RAW configuration for one language: defaults -> setup -> global -> project.
 ---@param lang string
 ---@return table
-function M.resolve(lang)
+function M.resolve(lang, buf)
     local setup_lang = setup_overrides and setup_overrides[lang]
-    local document = state.is_loaded() and state.language_engine() or nil
+    local document = project_document(buf)
     local doc_lang = type(document) == "table" and document[lang]
-    local merged = merge_layer(DEFAULT, setup_lang)
+    local defaults = vim.deepcopy(DEFAULT)
+    defaults.completion = completion_defaults
+    local merged = merge_layer(defaults, setup_lang)
     merged = merge_layer(merged, require("orchlaunch.global").get("language_engine")[lang])
     return merge_layer(merged, doc_lang)
 end
@@ -82,7 +123,8 @@ function M.effective(lang)
     local capabilities = vim.deepcopy(type(raw.capabilities) == "table" and raw.capabilities or {})
     if raw.inactive_regions then
         capabilities.textDocument = capabilities.textDocument or {}
-        capabilities.textDocument.inactiveRegionsCapabilities = capabilities.textDocument.inactiveRegionsCapabilities or {}
+        capabilities.textDocument.inactiveRegionsCapabilities = capabilities.textDocument.inactiveRegionsCapabilities
+            or {}
         capabilities.textDocument.inactiveRegionsCapabilities.inactiveRegions = true
     end
 
@@ -118,6 +160,7 @@ function M.effective(lang)
         init_options = init_options,
         settings = settings,
         args = type(raw.args) == "table" and raw.args or {},
+        completion = type(raw.completion) == "table" and raw.completion or completion_defaults,
     }
 end
 

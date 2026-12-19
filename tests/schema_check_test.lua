@@ -299,6 +299,7 @@ end
 for _, name in ipairs(NAMES) do
     find_arrays(schemas[name])
 end
+find_arrays(vim.json.decode(h.read(root_dir .. "/schemas/language_engine.schema.json")))
 for key in pairs(array_props) do
     h.check(("array property %q is in config.LIST_KEYS"):format(key), config.LIST_KEYS[key] == true)
 end

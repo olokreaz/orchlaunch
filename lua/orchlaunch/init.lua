@@ -71,14 +71,23 @@ local function install_autocmds()
     })
 
     local function reload_if_changed()
-        if require("orchlaunch.global").reload() then
+        local changed = require("orchlaunch.global").reload()
+        if changed then
             options.reload_global()
             commands.register()
             schemas.setup(options.get())
         end
         if state.is_loaded() and state.reload_if_changed() then
+            changed = true
             commands.register()
             require("orchlaunch.breakpoints").load()
+        end
+        if changed then
+            require("orchlaunch.completion.ranking").clear()
+            if state.is_loaded() and #vim.lsp.get_clients({ name = "clangd" }) > 0
+                and require("orchlaunch.clangd").options_changed() then
+                require("orchlaunch.clangd").sync()
+            end
         end
     end
 
@@ -108,6 +117,14 @@ local function install_autocmds()
             end)
         end,
     })
+
+    vim.api.nvim_create_autocmd({ "InsertEnter", "LspAttach", "VimEnter" }, {
+        group = group,
+        callback = function()
+            vim.schedule(function() require("orchlaunch.completion.ranking").attach_blink() end)
+        end,
+    })
+    vim.api.nvim_create_autocmd("User", { group = group, pattern = { "OrchLaunchCMakeSynced", "OrchLaunchProfileChanged" }, callback = function() require("orchlaunch.completion.ranking").clear() end })
 
     -- After a CMake configure/load, keep clangd's compile commands in sync
     -- (CLion-style reindex; no-op when clangd is not in use).
@@ -160,6 +177,7 @@ function M.setup(opts)
     require("orchlaunch.language_engine").apply_setup(opts.language_engine)
 
     commands.register()
+    require("orchlaunch.completion.ranking").attach_blink()
     install_autocmds()
 
     -- Setup JSON Schema integration
