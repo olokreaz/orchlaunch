@@ -113,7 +113,7 @@ function M.complete(value, opts)
             end
             if
                 kind == "directory"
-                or (opts.kind ~= "directory" and kind == "file" and (not opts.filename or opts.filename == entry))
+                or (opts.kind ~= "directory" and kind == "file" and (not opts.filename or opts.filename == entry or (type(opts.filename) == "table" and vim.tbl_contains(opts.filename, entry))))
             then
                 matches[#matches + 1] = parent .. entry .. (kind == "directory" and "/" or "")
             end

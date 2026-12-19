@@ -51,6 +51,7 @@ end
 function M.open(path)
     local text = M.read(path)
     if not text and vim.uv.fs_stat(path) then return nil, "Cannot read " .. path end
+    if path:match("%.py$") then return require("orchlaunch.dependencies.conan.python_manifest").open(path, text) end
     local bom = text and text:sub(1, 3) == "\239\187\191" and text:sub(1, 3) or ""
     local lines, newline, trailing = parse_lines((text or ""):sub(#bom + 1))
     local document = { path = path, exists = text ~= nil, data = { lines = lines }, newline = newline,
@@ -59,12 +60,14 @@ function M.open(path)
 end
 
 function M.text(document)
+    if document.format == "python" then return document.data.source end
     local text = document.bom .. table.concat(document.data.lines, document.newline)
     if document.trailing and #document.data.lines > 0 then return text .. document.newline end
     return text
 end
 
 function M.scan(document)
+    if document.format == "python" then return require("orchlaunch.dependencies.conan.python_manifest").scan(document) end
     local current, headers, dependencies, options = nil, {}, {}, {}
     for number, line in ipairs(document.data.lines) do
         local value = content(line)
@@ -119,6 +122,7 @@ local function insert(document, section, value, headers)
 end
 
 function M.edit(document, change)
+    if document.format == "python" then return require("orchlaunch.dependencies.conan.python_manifest").edit(document, change) end
     local dependencies, options, headers = M.scan(document)
     local lines, row = document.data.lines, change.row
 

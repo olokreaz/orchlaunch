@@ -18,10 +18,10 @@ end
 
 local function decode_graph(payload)
     local graph = object(object(payload).graph)
-    local nodes, recipes = {}, {}
+    local nodes, recipes, direct = {}, {}, {}
     for id, node in pairs(object(graph.nodes)) do
         local ref = type(node.ref) == "string" and manifest.reference(node.ref) or nil
-        if ref then
+        if ref and tostring(id) ~= "0" and node.recipe ~= "Consumer" and node.recipe ~= "Cli" then
             local context = node.context == "build" and "build" or "host"
             recipes[context .. ":" .. ref.identity] = node
             local children = {}
@@ -40,11 +40,19 @@ local function decode_graph(payload)
     for id, consumer in pairs(object(graph.nodes)) do
         if not nodes[id] then
             for child, edge in pairs(object(consumer.dependencies)) do
-                if type(edge) == "table" and edge.direct and nodes[child] then nodes[child].depth = 0 end
+                if type(edge) == "table" and edge.direct and nodes[child] then
+                    local node = nodes[child]
+                    node.depth = 0
+                    local ref = vim.deepcopy(node.ref)
+                    ref.section = node.variant == "build" and "tool_requires" or edge.test == true and "test_requires" or "requires"
+                    ref.context = ref.section == "test_requires" and "test" or node.variant
+                    ref.editable, ref.source = false, "Resolved from saved Python recipe"
+                    direct[#direct + 1] = ref
+                end
             end
         end
     end
-    return nodes, recipes
+    return nodes, recipes, direct
 end
 
 function M.open()
@@ -62,10 +70,15 @@ function M.open()
     local self = setmetatable({
         path = path, directory = vim.fs.dirname(path), executable = executable ~= "" and executable or nil,
         project = project, manifest_value = manifest_value, output_value = output_value,
-        disk = disk, profiles_list = {}, remotes = {}, host = "default", build = "default",
-        out = out, output_error = output_error, settings_overrides = {}, profile_settings = {}, profile_paths = {},
-        installed = {}, recipes = {}, inspected = {}, failed = {}, queued = {},
+        disk = disk, profiles_list = {}, remotes = {},
+        host = type(saved.host) == "string" and saved.host or "default",
+        build = type(saved.build) == "string" and saved.build or "default",
+        out = out, output_error = output_error, settings_overrides = object(saved.host_settings),
+        profile_options = object(saved.profile_options), profile_settings = {}, profile_paths = {},
+        installed = {}, recipes = {}, inspected = {}, failed = {}, queued = {}, resolved_direct = {},
+        recipe_format = path:match("%.py$") and "python" or "text",
     }, { __index = M })
+    self.create_label = "Create Conan recipe…"
     self:refresh_installed()
     return self, document, settings_error or path_error or err or output_error
 end
@@ -81,7 +94,16 @@ end
 function M:context_args(include_remote)
     local args = { "-pr:h=" .. self.host, "-pr:b=" .. self.build }
     for _, name in ipairs(vim.fn.sort(vim.tbl_keys(self.settings_overrides))) do
-        args[#args + 1] = "-s:h=" .. name .. "=" .. self.settings_overrides[name]
+        local value = self.settings_overrides[name]
+        if type(value) == "string" then args[#args + 1] = "-s:h=" .. name .. "=" .. value end
+    end
+    for _, context in ipairs({ "host", "build" }) do
+        local values = object(object(self.profile_options)[context])
+        for _, name in ipairs(vim.fn.sort(vim.tbl_keys(values))) do
+            if type(values[name]) == "string" then
+                args[#args + 1] = (context == "host" and "-o:h=" or "-o:b=") .. name .. "=" .. values[name]
+            end
+        end
     end
     if include_remote ~= false then
         if self.remote == false then args[#args + 1] = "--no-remote"
@@ -110,7 +132,8 @@ function M:set_manifest(value)
     if not ok then return false, save_error end
     self.manifest_value, self.path, self.directory, self.disk = value, path, vim.fs.dirname(path), disk
     self.out, self.output_error = paths.output(self.output_value, self.project, path)
-    self.recipes, self.inspected, self.failed, self.queued = {}, {}, {}, {}
+    self.recipes, self.inspected, self.failed, self.queued, self.resolved_direct = {}, {}, {}, {}, {}
+    self.recipe_format = path:match("%.py$") and "python" or "text"
     self:refresh_installed()
     return true, document
 end
@@ -146,7 +169,9 @@ function M:load_profiles(redraw)
     self.profile_generation = (self.profile_generation or 0) + 1
     local generation = self.profile_generation
     self.profile_settings, self.profile_paths, self.profile_error = {}, {}, nil
-    self:query({ "profile", "show", "-pr:h=" .. self.host, "-pr:b=" .. self.build, "--format=json" }, true,
+    local args = vim.list_extend({ "profile", "show" }, self:context_args(false))
+    args[#args + 1] = "--format=json"
+    self:query(args, true,
         function(ok, result)
             if generation ~= self.profile_generation then return end
             if ok then self.profile_settings = object(result) else self.profile_error = result end
@@ -224,6 +249,17 @@ end
 function M:rows(document, catalogue, section, query)
     local by_name, index = {}, {}
     local deps = manifest.scan(document)
+    if document.format == "python" and document.exists then
+        local declared = {}
+        for _, ref in ipairs(deps) do declared[ref.section .. ":" .. ref.identity] = true end
+        for _, ref in ipairs(self.resolved_direct or {}) do
+            if not declared[ref.section .. ":" .. ref.identity] then
+                local resolved_ref = vim.deepcopy(ref)
+                if self.disk ~= manifest.text(document) then resolved_ref.source = "Resolved from saved Python recipe (draft changed)" end
+                deps[#deps + 1] = resolved_ref
+            end
+        end
+    end
     for _, ref in ipairs(deps) do
         local info = catalogue[ref.identity] or {}
         local context = ref.context == "build" and "build" or "host"
@@ -232,13 +268,20 @@ function M:rows(document, catalogue, section, query)
         local resolved = type(recipe.ref) == "string" and manifest.reference(recipe.ref)
         if resolved and not ref.range and ref.version ~= resolved.version then recipe = {} end
         local row = {
-            key = ref.section .. ":" .. ref.identity, identity = ref.identity, name = ref.identity, direct = true,
-            qualifier = ref.context ~= "host" and ref.context or nil, reference = ref, versioning = true,
+            key = ref.section .. ":" .. ref.identity .. (ref.selector and (":" .. ref.selector .. ":" .. ref.line) or ""),
+            identity = ref.identity, name = ref.identity, direct = true,
+            qualifier = ref.context ~= "host" and ref.context or nil, reference = ref, versioning = ref.editable ~= false,
+            readonly = ref.editable == false, source = ref.source, source_line = ref.line,
             requested = ref.version .. ref.revision, latest = info.latest, installed = self.installed[key],
             broken = self.failed[key], recipe = recipe,
         }
+        if document.format == "python" then
+            local qualifier = row.qualifier and (row.qualifier .. " · ") or ""
+            if ref.line then qualifier = qualifier .. "L" .. ref.line else qualifier = qualifier .. "resolved" end
+            row.qualifier = qualifier
+        end
         local candidate = ref.version:find("-", 1, true) and (info.order or {})[1] or info.latest
-        if not vim.uv.fs_stat(vim.fs.joinpath(self.directory, "conan.lock")) and candidate then
+        if not row.readonly and not vim.uv.fs_stat(vim.fs.joinpath(self.directory, "conan.lock")) and candidate then
             if ref.range then
                 row.upgrade = { kind = "resolve_update", row = row }
                 row.outdated = false
@@ -339,7 +382,9 @@ function M:details(document, row)
     return {
         description = metadata(recipe.description), license = metadata(recipe.license),
         homepage = metadata(recipe.homepage) or metadata(recipe.url),
-        versioning = row.direct, versions = versions, options = options,
+        versioning = row.direct and not row.readonly, versions = versions, options = options,
+        source = row.source, source_line = row.source_line, recipe_file = document.format == "python" and row.direct and self.path or nil,
+        source_notice = row.readonly and "Resolved or ambiguous declaration. Open the recipe to change the dependency." or nil,
         version_modes = {
             { key = "exact", label = "Exact reference version", prompt = "Version (optional #recipe revision)",
                 value = ref and not ref.range and ref.version .. ref.revision or nil },
@@ -419,14 +464,17 @@ end
 
 function M:apply(draft)
     if manifest.read(self.path) ~= self.disk or (not self.disk and vim.uv.fs_stat(self.path)) then
-        return false, "conanfile.txt changed on disk. Reopen the workspace to use the current manifest."
+        return false, vim.fs.basename(self.path) .. " changed on disk. Reopen the workspace to use the current manifest."
     end
+    local buffer = vim.fn.bufnr(self.path)
+    if buffer >= 0 and vim.bo[buffer].modified then return false, "Save or discard the unsaved recipe buffer first." end
     local text = manifest.text(draft)
     if self.disk ~= text then
         local ok, err = config.save_text(self.path, text)
         if not ok then return false, err end
         self.disk = text
     end
+    self.resolved_direct = {}
     local present = {}
     for _, ref in ipairs(manifest.scan(draft)) do present[ref.name] = true end
     for name in pairs(self.queued) do
@@ -443,16 +491,39 @@ local function choices(values)
     return result
 end
 
+function M:set_profile_option(context, key, value)
+    if (context ~= "host" and context ~= "build") or type(key) ~= "string"
+        or not key:match("^[^%s:=]+:[%w_]+$") or (value ~= nil and (type(value) ~= "string" or value:find("[%c]"))) then
+        return false, "Enter an option such as fmt/*:shared=True"
+    end
+    local next_options = vim.deepcopy(self.profile_options)
+    next_options[context] = object(next_options[context])
+    next_options[context][key] = value ~= "" and value or nil
+    local ok, err = paths.save(self.project, "profile_options", next_options)
+    if not ok then return false, err end
+    self.profile_options = next_options
+    self.recipes, self.inspected, self.failed, self.resolved_direct = {}, {}, {}, {}
+    self:refresh_installed()
+    self:load_profiles(function() if self.changed then self.changed() end end)
+    return true
+end
+
 function M:profiles()
     local rows = {}
     local function select_profile(field, label)
         return {
             label = label, value = self[field], choices = #self.profiles_list > 0 and choices(self.profiles_list) or nil,
             set = function(value)
+                local settings = { [field] = value }
+                if field == "host" then settings.host_settings = vim.empty_dict() end
+                local ok, err = paths.save_fields(self.project, settings)
+                if not ok then return false, err end
                 self[field] = value
-                self.settings_overrides, self.recipes, self.inspected, self.failed = {}, {}, {}, {}
+                if field == "host" then self.settings_overrides = {} end
+                self.recipes, self.inspected, self.failed, self.resolved_direct = {}, {}, {}, {}
                 self:refresh_installed()
                 self:load_profiles(function() if self.changed then self.changed() end end)
+                return true
             end,
         }
     end
@@ -470,14 +541,36 @@ function M:profiles()
             rows[#rows + 1] = { label = "Open " .. context .. " profile", value = self.profile_paths[context],
                 file = self.profile_paths[context] }
         end
+        local overrides = object(self.profile_options[context])
+        rows[#rows + 1] = {
+            label = "Add " .. context .. " option override…", value = "",
+            description = "Enter package/*:option=value. Passed to Conan for this project and context.",
+            reload = false,
+            input = function(value)
+                local name, setting = value:match("^([^=]+)=(.*)$")
+                if not name or setting == "" then return false, "Enter package/*:option=value" end
+                return self:set_profile_option(context, vim.trim(name), setting)
+            end,
+        }
+        for _, name in ipairs(vim.fn.sort(vim.tbl_keys(overrides))) do
+            rows[#rows + 1] = {
+                label = context .. " option · " .. name, value = overrides[name],
+                description = "Clear the value to remove this override.", allow_empty = true, reload = false,
+                input = function(value) return self:set_profile_option(context, name, value) end,
+            }
+        end
         local values = object(object(self.profile_settings[context]).settings)
         for _, name in ipairs(vim.fn.sort(vim.tbl_keys(values))) do
             local item = { label = context .. " · " .. name, value = string_value(values[name]) }
             if context == "host" then
                 item.value = self.settings_overrides[name] or item.value
                 local function set(value)
-                    self.settings_overrides[name] = value ~= values[name] and value or nil
-                    self.recipes, self.inspected, self.failed = {}, {}, {}
+                    local next_values = vim.deepcopy(self.settings_overrides)
+                    next_values[name] = value ~= values[name] and value or nil
+                    local ok, err = paths.save(self.project, "host_settings", next_values)
+                    if not ok then return false, err end
+                    self.settings_overrides = next_values
+                    self.recipes, self.inspected, self.failed, self.resolved_direct = {}, {}, {}, {}
                     self:refresh_installed()
                     return true
                 end
@@ -493,6 +586,18 @@ function M:profiles()
         end
     end
     return rows
+end
+
+function M:recipe_choices()
+    local result = {}
+    for _, filename in ipairs(paths.filenames) do
+        local path = vim.fs.joinpath(self.directory, filename)
+        local value = config.is_absolute(path) and vim.startswith(path, self.project.workspace .. "/")
+            and ("${workspace}/" .. path:sub(#self.project.workspace + 2)) or path
+        result[#result + 1] = { label = filename .. (vim.uv.fs_stat(path) and "" or " (create)"), value = value, path = path,
+            current = path == self.path }
+    end
+    return result
 end
 
 function M:settings(document)
@@ -512,13 +617,16 @@ function M:settings(document)
             description = self.out or self.output_error, reload = false,
             path = paths.completion("output", self.project, self.path),
             input = function(value) return self:set_output(value) end },
+        { label = "Recipe format", value = self.recipe_format == "python" and "Python (conanfile.py)" or "Text (conanfile.txt)",
+            choices = self:recipe_choices(), replaces_manifest = true, reload = false,
+            set = function(value) return self:set_manifest(value) end },
         { label = "Conan executable", value = self.version or self.executable or "Install Conan 2 and put conan on PATH" },
         {
             label = "Remote selection", value = scope, choices = self.compatible and remotes or nil, reload = true,
             set = function(value)
                 if value == "*" then value = nil end
                 self.remote = value
-                self.inspected, self.recipes, self.failed = {}, {}, {}
+                self.inspected, self.recipes, self.failed, self.resolved_direct = {}, {}, {}, {}
                 self:refresh_installed()
             end,
         },
@@ -529,7 +637,11 @@ function M:settings(document)
         },
     }
     if document and document.exists then
-        rows[#rows + 1] = { label = "Open conanfile.txt", value = self.path, file = self.path }
+        rows[#rows + 1] = { label = "Open " .. vim.fs.basename(self.path), value = self.path, file = self.path }
+        if document.format == "python" then
+            rows[#rows + 1] = { label = "Recipe analysis", value = document.parse_error or (document.analysis and document.analysis.editable and "Static declarations" or "Graph only"),
+                description = "Use g to resolve runtime requirements for the selected Conan profiles." }
+        end
     end
     local lockfile = vim.fs.joinpath(self.directory, "conan.lock")
     if vim.uv.fs_stat(lockfile) then
@@ -597,7 +709,7 @@ function M:run(operation, output, done, context)
     local args = self:argv(operation, context)
     if not args then return nil, "Conan 2 is unavailable for this operation" end
     if self:requires_manifest(operation) and manifest.read(self.path) ~= self.disk then
-        return nil, "conanfile.txt changed on disk. Reopen the workspace to use the current manifest."
+        return nil, vim.fs.basename(self.path) .. " changed on disk. Reopen the workspace to use the current manifest."
     end
 
     local json = operation == "inspect" or operation == "graph" or operation == "install"
@@ -632,14 +744,14 @@ function M:run(operation, output, done, context)
         if type(result) ~= "table" or type(result.graph) ~= "table" or type(result.graph.nodes) ~= "table" then
             return done(false, "Conan returned no dependency graph")
         end
-        local nodes, recipes = decode_graph(result)
+        local nodes, recipes, direct = decode_graph(result)
         if operation == "inspect" then
             local recipe = recipes[context.context .. ":" .. context.identity]
             if not recipe then return done(false, "Conan did not resolve the selected recipe") end
             self.inspected[context.identity] = { reference = context.reference, context = context.context, recipe = recipe }
             return done(true)
         end
-        self.recipes, self.failed = recipes, {}
+        self.recipes, self.failed, self.resolved_direct = recipes, {}, direct
         if operation == "graph" then return done(true, nodes) end
         local saved, err = self:capture_install(nodes)
         self.queued = {}

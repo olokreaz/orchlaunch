@@ -215,7 +215,7 @@ function M.open(model, on_close)
         redraw()
     end
 
-    local function edit_file(path)
+    local function edit_file(path, source_line)
         if model.job or #model.changes > 0 then
             model.error = "Apply or discard staged changes before opening the file in an editor."
             redraw()
@@ -223,6 +223,7 @@ function M.open(model, on_close)
         end
         close()
         vim.cmd.edit(vim.fn.fnameescape(path))
+        if source_line then api.nvim_win_set_cursor(0, { math.min(source_line, api.nvim_buf_line_count(0)), 0 }) end
     end
 
     local function input(label, default, callback)
@@ -232,26 +233,33 @@ function M.open(model, on_close)
     end
 
     local run
+    local function reset_manifest(document)
+        model.original = document
+        model:discard()
+        model.log, model.tail, model.last_result = {}, "", nil
+        model.graph, model.row_cache, model.error = nil, nil, document.parse_error
+        model.expanded = {}
+    end
+
     local function edit_setting(item)
         if not item or model.job then return end
+        if item.replaces_manifest and #model.changes > 0 then
+            model.error = "Apply or discard staged changes before switching manifests."
+            redraw()
+            return
+        end
         if item.path then
-            if item.replaces_manifest and #model.changes > 0 then
-                model.error = "Apply or discard staged changes before switching manifests."
-                redraw()
-                return
-            end
             local release = owner:hold_focus()
             close_path_input = require("orchlaunch.dependencies.path_input").open(item, function(value)
                 if closed then return false, "The dependency workspace is closed" end
                 local ok, result = item.input(value)
                 if not ok then return false, result end
                 if item.replaces_manifest then
-                    model.original = result
-                    model:discard()
-                    model.log, model.tail, model.last_result = {}, "", nil
+                    reset_manifest(result)
+                else
+                    model.graph, model.row_cache, model.error = nil, nil, nil
+                    model.expanded = {}
                 end
-                model.graph, model.row_cache, model.error = nil, nil, nil
-                model.expanded = {}
                 redraw()
                 return true
             end, function(restore)
@@ -259,23 +267,34 @@ function M.open(model, on_close)
                 release(restore)
             end)
         elseif item.choices then
+            local initial
+            for _, choice in ipairs(item.choices) do
+                if choice.current or choice.value == item.value then initial = choice; break end
+            end
             owner:select(item.choices, {
-                prompt = item.label, format_item = function(choice) return choice.label end,
+                prompt = item.label, initial = initial, format_item = function(choice) return choice.label end,
+                preview = item.replaces_manifest and function(choice) return choice.path or choice.label end or nil,
             }, function(choice)
                 if choice and not closed then
-                    item.set(choice.value)
-                    model.row_cache, model.graph = nil, nil
-                    model.expanded = {}
-                    if item.reload then model:load(true, redraw) end
+                    local ok, result = item.set(choice.value)
+                    if ok == false then
+                        model.error = result
+                    elseif item.replaces_manifest then
+                        reset_manifest(result)
+                    else
+                        model.row_cache, model.graph, model.error = nil, nil, nil
+                        model.expanded = {}
+                        if item.reload then model:load(true, redraw) end
+                    end
                     redraw()
                 end
             end)
         elseif item.input then
             input(item.label, item.value, function(value)
-                if value == "" then return end
+                if value == "" and not item.allow_empty then return end
                 local ok, err = item.input(value)
                 if ok then
-                    model.graph, model.row_cache = nil, nil
+                    model.graph, model.row_cache, model.error = nil, nil, nil
                     if item.reload ~= false then model:load(false, redraw) end
                 else
                     model.error = err
@@ -361,7 +380,23 @@ function M.open(model, on_close)
     end
 
     local function create_manifest(packages_to_import)
-        if backend.create_label then
+        if backend.recipe_choices then
+            local choices = backend:recipe_choices()
+            local initial
+            for _, choice in ipairs(choices) do if choice.current then initial = choice; break end end
+            owner:select(choices, {
+                prompt = "Conan recipe format", initial = initial,
+                format_item = function(choice) return choice.label end,
+                preview = function(choice) return choice.path end,
+            }, function(choice)
+                if not choice or closed then return end
+                local ok, document = backend:set_manifest(choice.value)
+                if not ok then model.error = document; redraw(); return end
+                reset_manifest(document)
+                if not document.exists then update({ { kind = "create" } }) else redraw() end
+            end)
+            return
+        elseif backend.create_label then
             update({ { kind = "create" } })
             return
         end
@@ -596,7 +631,16 @@ function M.open(model, on_close)
                     add("Features and options…  [f]", "Available", function() show("features") end)
                 end
                 heading("MANIFEST")
-                add("Stage removal  [d]", "Outdated", function() update({ { kind = "remove", row = row } }) end)
+                if details.source then
+                    text(details.source .. (details.source_line and (" · line " .. details.source_line) or ""), "Muted")
+                end
+                if details.source_notice then text(details.source_notice, "Muted") end
+                if details.recipe_file then
+                    add("Open Python recipe…", "Available", function() edit_file(details.recipe_file, details.source_line) end)
+                end
+                if not row.readonly then
+                    add("Stage removal  [d]", "Outdated", function() update({ { kind = "remove", row = row } }) end)
+                end
             end
             if row.direct and not row.removed and backend:argv("graph") and model.original.exists then
                 heading("DEPENDENCY TREE")
@@ -612,6 +656,11 @@ function M.open(model, on_close)
             end
         else
             text(model.error or "Select a package to inspect its versions and features.", model.error and "Broken" or "Muted")
+            if model.original and model.original.format == "python" and model.original.exists then
+                text("Python recipe dependencies may depend on the selected profiles.", "Muted")
+                if backend:argv("graph") then add("Resolve saved dependencies  [g]", "Available", function() run("graph") end) end
+                add("Open Python recipe…", "Available", function() edit_file(backend.path) end)
+            end
         end
     end
 
@@ -737,14 +786,15 @@ function M.open(model, on_close)
             if row and not row.direct then key("a", "add", true) end
             if row and row.direct and not row.removed then
                 key("f", "features", true)
-                key("d", "remove", true)
+                if not row.readonly then key("d", "remove", true) end
                 if row.versioning then key("v", "version", true) end
             end
             if row and row.upgrade then key("u/U", "update", true) end
         end
         if model.job then key("X", "stop", true)
-        elseif model.original and model.original.exists and #model.changes == 0 and backend:argv("install") then
-            key("i", "install", true)
+        elseif model.original and model.original.exists and #model.changes == 0 then
+            if backend:argv("install") then key("i", "install", true) end
+            if backend:argv("graph") then key("g", "graph", true) end
         end
         key("?", "keys")
         key("q", "close")
