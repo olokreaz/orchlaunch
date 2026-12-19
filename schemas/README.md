@@ -10,12 +10,14 @@ This directory contains JSON Schema files for OrchLaunch configuration files. Th
 | `external_tools.schema.json` | `external_tools.json` | External tool definitions |
 | `toolchain.schema.json` | `toolchain.json` | Compiler toolchain definitions |
 | `cmake_settings.schema.json` | `cmake_settings.json` | CMake project settings and profiles |
+| `settings.schema.json` | `settings.json` | UI, runner, input completion and general settings |
+| `language_engine.schema.json` | `language_engine.json` | clangd integration, completion ranking and filters |
 
 ## Usage with jsonls (vscode-json-language-server)
 
 ### Automatic (via OrchLaunch)
 
-OrchLaunch automatically registers these schemas with `jsonls` when the LSP attaches to a buffer inside a `.orch` directory. This requires:
+OrchLaunch automatically registers these schemas with `jsonls` when the LSP attaches to a buffer inside a `.orch` directory or the configured global OrchLaunch settings directory. This requires:
 
 1. `jsonls` (vscode-json-language-server) to be installed and configured in Neovim
 2. `setup({ jsonls = true })` (enabled by default)

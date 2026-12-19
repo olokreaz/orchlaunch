@@ -285,8 +285,15 @@ local function find_arrays(node)
     end
     if type(node.properties) == "table" then
         for key, sub in pairs(node.properties) do
-            if type(sub) == "table" and sub.type == "array" then
-                array_props[key] = true
+            if type(sub) == "table" then
+                if sub.type == "array" then
+                    array_props[key] = true
+                end
+                for _, variant in ipairs(sub.oneOf or {}) do
+                    if variant.type == "array" then
+                        array_props[key] = true
+                    end
+                end
             end
         end
     end
@@ -300,6 +307,7 @@ for _, name in ipairs(NAMES) do
     find_arrays(schemas[name])
 end
 find_arrays(vim.json.decode(h.read(root_dir .. "/schemas/language_engine.schema.json")))
+find_arrays(vim.json.decode(h.read(root_dir .. "/schemas/settings.schema.json")))
 for key in pairs(array_props) do
     h.check(("array property %q is in config.LIST_KEYS"):format(key), config.LIST_KEYS[key] == true)
 end

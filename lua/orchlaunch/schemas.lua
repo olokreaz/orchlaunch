@@ -32,32 +32,29 @@ local jsonpos = require("orchlaunch.jsonpos")
 ---@return table[]
 function M.mappings()
     local schema_dir = get_schema_dir()
-    return {
-        {
-            fileMatch = { "**/.orch/settings.json", require("orchlaunch.global").path("settings") },
-            url = file_url(vim.fs.joinpath(schema_dir, "settings.schema.json"))
-        },
-        {
-            fileMatch = { "**/.orch/run_configurations.json" },
-            url = file_url(vim.fs.joinpath(schema_dir, "run_configurations.schema.json"))
-        },
-        {
-            fileMatch = { "**/.orch/external_tools.json", require("orchlaunch.global").path("external_tools") },
-            url = file_url(vim.fs.joinpath(schema_dir, "external_tools.schema.json"))
-        },
-        {
-            fileMatch = { "**/.orch/toolchain.json", require("orchlaunch.global").path("toolchain") },
-            url = file_url(vim.fs.joinpath(schema_dir, "toolchain.schema.json"))
-        },
-        {
-            fileMatch = { "**/.orch/cmake_settings.json" },
-            url = file_url(vim.fs.joinpath(schema_dir, "cmake_settings.schema.json"))
-        },
-        {
-            fileMatch = { "**/.orch/language_engine.json", require("orchlaunch.global").path("language_engine") },
-            url = file_url(vim.fs.joinpath(schema_dir, "language_engine.schema.json"))
-        },
-    }
+    local global = require("orchlaunch.global")
+    local mappings = {}
+    local function add(name, shared)
+        local filename = name .. ".json"
+        local url = file_url(vim.fs.joinpath(schema_dir, name .. ".schema.json"))
+        mappings[#mappings + 1] = { fileMatch = { "**/.orch/" .. filename }, url = url }
+        if shared then
+            -- jsonls interprets fileMatch as a glob, so use a URI-scoped
+            -- association for the configured global directory.
+            mappings[#mappings + 1] = {
+                fileMatch = { filename },
+                folderUri = file_url(global.directory()),
+                url = url,
+            }
+        end
+    end
+    add("settings", true)
+    add("run_configurations")
+    add("external_tools", true)
+    add("toolchain", true)
+    add("cmake_settings")
+    add("language_engine", true)
+    return mappings
 end
 
 --- GitHub raw URLs for write_schema_ref option
@@ -111,19 +108,32 @@ local function merge_schemas(existing, new)
     local seen = {}
     local result = {}
 
+    local function key_for(schema)
+        local id = schema.url or schema.fileMatch and schema.fileMatch[1]
+        return id and (id .. "\0" .. (schema.folderUri or ""))
+    end
+
     for _, schema in ipairs(existing) do
-        local key = schema.url or schema.fileMatch and schema.fileMatch[1]
+        local key = key_for(schema)
         if key and not seen[key] then
-            seen[key] = true
+            seen[key] = schema
             result[#result + 1] = schema
         end
     end
 
     for _, schema in ipairs(new) do
-        local key = schema.url or schema.fileMatch and schema.fileMatch[1]
+        local key = key_for(schema)
         if key and not seen[key] then
-            seen[key] = true
+            seen[key] = schema
             result[#result + 1] = schema
+        elseif key and schema.fileMatch then
+            local registered = seen[key]
+            registered.fileMatch = registered.fileMatch or {}
+            for _, pattern in ipairs(schema.fileMatch) do
+                if not vim.tbl_contains(registered.fileMatch, pattern) then
+                    registered.fileMatch[#registered.fileMatch + 1] = pattern
+                end
+            end
         end
     end
 
@@ -243,6 +253,17 @@ function M.setup(opts)
                 apply_schemas_to_client(client, M.mappings())
             end,
         })
+
+        for _, client in ipairs(vim.lsp.get_clients()) do
+            if is_jsonls(client) then
+                for bufnr in pairs(client.attached_buffers) do
+                    if is_orch_buffer(bufnr) then
+                        apply_schemas_to_client(client, M.mappings())
+                        break
+                    end
+                end
+            end
+        end
 
         -- jsonls was already running when an .orch buffer was opened
         vim.api.nvim_create_autocmd("FileType", {

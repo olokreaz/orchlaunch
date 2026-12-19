@@ -1,12 +1,17 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "OrchLaunch language_engine.json",
-  "description": "Per-language engine configuration. Effective value = built-in defaults -> setup -> global JSON -> project JSON.",
+  "$id": "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/language_engine.schema.json",
+  "title": "OrchLaunch Language Engine",
   "type": "object",
+  "description": "Per-language configuration. Inheritance: built-in defaults, Lua setup, global JSON, project JSON.",
   "additionalProperties": {
     "$ref": "#/definitions/engine"
   },
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference for editor support"
+    },
     "cpp": {
       "$ref": "#/definitions/engine"
     }
@@ -14,33 +19,66 @@
   "definitions": {
     "engine": {
       "type": "object",
+      "description": "Per-language options. cpp configures clangd. All fields are optional overrides.",
       "additionalProperties": true,
       "properties": {
         "sync": {
           "type": "boolean",
-          "description": "(Re)sync the language server with fresh CMake compile commands after configure/load (default true)."
+          "description": "Resync clangd with fresh CMake compile commands after configure/load.",
+          "default": true
         },
         "inactive_regions": {
           "type": "boolean",
-          "description": "Make clangd push textDocument/inactiveRegions notifications (regions inside inactive preprocessor blocks). Client-side, render them yourself, e.g. with a vim.lsp.handlers[\"textDocument/inactiveRegions\"] extmark hook. Default false."
+          "description": "Advertise clangd inactive-region notifications. A client handler can render inactive preprocessor regions.",
+          "default": false
         },
         "inlay_hints": {
-          "description": "clangd inlay hints (deduced types, parameter names). true enables them; an object tunes them (InlayHints config); false disables. Default false.",
+          "description": "Enable or tune clangd inlay hints. False leaves the feature unconfigured.",
+          "default": false,
           "oneOf": [
             {
               "type": "boolean"
             },
             {
               "type": "object",
-              "additionalProperties": true
+              "description": "Fine-grained clangd inlay hint settings passed through to InlayHints.",
+              "additionalProperties": true,
+              "properties": {
+                "Enabled": {
+                  "type": "string",
+                  "description": "Enable inlay hints.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                },
+                "ParameterNames": {
+                  "type": "string",
+                  "description": "Show parameter names.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                },
+                "DeducedTypes": {
+                  "type": "string",
+                  "description": "Show deduced types.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                }
+              }
             }
           ]
         },
         "include_cleaner": {
-          "description": "clangd include-cleaner analysis level: \"suggest\" or \"strict\". An object passes raw IncludeCleaner config. Default false (no injection; clangd's built-in default applies).",
+          "description": "Configure include-cleaner analysis. False leaves the feature unconfigured.",
+          "default": false,
           "oneOf": [
             {
               "type": "string",
+              "description": "Analysis level.",
               "enum": [
                 "suggest",
                 "strict"
@@ -51,104 +89,318 @@
             },
             {
               "type": "object",
-              "additionalProperties": true
+              "description": "Raw IncludeCleaner settings.",
+              "additionalProperties": true,
+              "properties": {
+                "Analysis": {
+                  "type": "string",
+                  "description": "Include cleaner analysis level.",
+                  "enum": [
+                    "Suggest",
+                    "Strict"
+                  ]
+                }
+              }
             }
           ]
         },
         "file_status": {
           "type": "boolean",
-          "description": "clangdFileStatus initialization option: file activity status notifications. Default false."
+          "description": "Enable clangdFileStatus initialization notifications.",
+          "default": false
         },
         "fallback_flags": {
           "type": "array",
+          "description": "Compiler flags used when no compile command is available.",
           "items": {
-            "type": "string"
+            "type": "string",
+            "description": "A compiler argument.",
+            "examples": [
+              "-std=c++23",
+              "-std=c++26",
+              "-Wall",
+              "-Wextra"
+            ]
           },
-          "description": "Flags clangd uses for files without a compile command (fallbackFlags), e.g. [\"-std=c++26\"]."
+          "default": []
         },
         "capabilities": {
           "type": "object",
+          "description": "Expert pass-through: client LSP capabilities merged into the restarted client.",
           "additionalProperties": true,
-          "description": "Expert pass-through: raw client LSP capabilities merged into the restarted client."
+          "properties": {
+            "textDocument": {
+              "type": "object",
+              "description": "Text-document client capabilities.",
+              "additionalProperties": true,
+              "properties": {
+                "inactiveRegionsCapabilities": {
+                  "type": "object",
+                  "description": "clangd inactive region capability.",
+                  "additionalProperties": true,
+                  "properties": {
+                    "inactiveRegions": {
+                      "type": "boolean",
+                      "description": "Support inactive regions notifications.",
+                      "default": false
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         "initialize_options": {
           "type": "object",
+          "description": "Expert pass-through: clangd initialization options.",
           "additionalProperties": true,
-          "description": "Expert pass-through: raw clangd initializationOptions merged on restart."
+          "properties": {
+            "clangdFileStatus": {
+              "type": "boolean",
+              "description": "Request clangd file status notifications.",
+              "default": false
+            },
+            "fallbackFlags": {
+              "type": "array",
+              "description": "Compiler flags used when no compile command is available.",
+              "items": {
+                "type": "string",
+                "description": "A compiler argument.",
+                "examples": [
+                  "-std=c++23",
+                  "-std=c++26",
+                  "-Wall",
+                  "-Wextra"
+                ]
+              },
+              "default": []
+            }
+          }
         },
         "settings": {
           "type": "object",
+          "description": "Expert pass-through: settings sent in workspace/didChangeConfiguration. Additional server-specific keys are accepted.",
           "additionalProperties": true,
-          "description": "Expert pass-through: raw clangd config merged into every workspace/didChangeConfiguration payload alongside the compile commands."
+          "properties": {
+            "InlayHints": {
+              "type": "object",
+              "description": "Fine-grained clangd inlay hint settings passed through to InlayHints.",
+              "additionalProperties": true,
+              "properties": {
+                "Enabled": {
+                  "type": "string",
+                  "description": "Enable inlay hints.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                },
+                "ParameterNames": {
+                  "type": "string",
+                  "description": "Show parameter names.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                },
+                "DeducedTypes": {
+                  "type": "string",
+                  "description": "Show deduced types.",
+                  "enum": [
+                    "Yes",
+                    "No"
+                  ]
+                }
+              }
+            },
+            "IncludeCleaner": {
+              "type": "object",
+              "description": "Raw IncludeCleaner settings.",
+              "additionalProperties": true,
+              "properties": {
+                "Analysis": {
+                  "type": "string",
+                  "description": "Include cleaner analysis level.",
+                  "enum": [
+                    "Suggest",
+                    "Strict"
+                  ]
+                }
+              }
+            },
+            "Diagnostics": {
+              "type": "object",
+              "description": "Raw clangd diagnostic configuration, passed through to the language server.",
+              "additionalProperties": true,
+              "properties": {
+                "ClangTidy": {
+                  "type": "object",
+                  "description": "clang-tidy check configuration.",
+                  "additionalProperties": true,
+                  "properties": {
+                    "Add": {
+                      "description": "Checks or check groups to enable.",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "examples": [
+                            "bugprone-*",
+                            "performance-*",
+                            "modernize-*"
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "examples": [
+                              "bugprone-*",
+                              "performance-*",
+                              "modernize-*"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "Remove": {
+                      "description": "Checks or check groups to disable.",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "examples": [
+                            "modernize-use-trailing-return-type"
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "examples": [
+                              "modernize-use-trailing-return-type"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         "args": {
           "type": "array",
+          "description": "Additional command-line arguments appended when restarting clangd.",
           "items": {
-            "type": "string"
+            "type": "string",
+            "description": "clangd command-line argument.",
+            "examples": [
+              "--background-index",
+              "--clang-tidy",
+              "--header-insertion=iwyu",
+              "--header-insertion=never",
+              "--inactive-regions-precise"
+            ]
           },
-          "description": "Extra clangd command-line flags appended on restart, e.g. [\"--inactive-regions-precise\"]."
+          "default": []
         },
         "completion": {
           "type": "object",
+          "description": "Client-side C/C++ completion policy for blink.cmp. Omitted properties inherit from global configuration.",
           "additionalProperties": false,
-          "description": "Client-side C/C++ completion policy. Inherits from global settings.",
           "properties": {
             "enabled": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Enable OrchLaunch ranking and filters for C/C++ clangd completion.",
+              "default": false
             },
             "ranking": {
               "type": "object",
+              "description": "Category weights added to the existing Blink fuzzy score. Larger numbers favor the category.",
               "additionalProperties": false,
               "properties": {
                 "project_symbols": {
                   "type": "number",
+                  "description": "Symbols known to belong to the current project.",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "default": 100
                 },
                 "local_variables": {
                   "type": "number",
+                  "description": "Local variables recognized in the current lexical scope.",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "default": 90
                 },
                 "class_members": {
                   "type": "number",
+                  "description": "Fields, methods and properties.",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "default": 80
                 },
                 "standard_library": {
                   "type": "number",
+                  "description": "Symbols from the C++ standard library.",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "default": 50
                 },
                 "external_libraries": {
                   "type": "number",
+                  "description": "Symbols known to originate in external libraries.",
                   "minimum": 0,
-                  "maximum": 1000
+                  "maximum": 1000,
+                  "default": 30
                 }
               }
             },
             "filters": {
               "type": "object",
+              "description": "Filter completion items when their metadata identifies the category.",
               "additionalProperties": false,
               "properties": {
                 "namespaces": {
                   "type": "array",
+                  "description": "Exclude symbols from these qualified namespaces and their descendants.",
                   "items": {
-                    "type": "string"
-                  }
+                    "type": "string",
+                    "description": "Qualified C++ namespace.",
+                    "examples": [
+                      "std::__detail",
+                      "std::__cxx11"
+                    ]
+                  },
+                  "default": []
                 },
                 "deprecated": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Include items marked deprecated by clangd.",
+                  "default": true
                 },
                 "macros": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Include recognized macro completion items.",
+                  "default": true
                 }
               }
             },
             "auto_include": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Allow clangd to insert missing #include directives when accepting completion.",
+              "default": true
             }
-          }
+          },
+          "defaultSnippets": [
+            {
+              "label": "Enable C++ completion policy",
+              "description": "Enable the policy and inherit all category weights and filters.",
+              "body": {
+                "enabled": true
+              }
+            }
+          ]
         }
       }
     }

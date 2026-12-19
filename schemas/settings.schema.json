@@ -1,14 +1,191 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "OrchLaunch settings",
+  "$id": "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/settings.schema.json",
+  "title": "OrchLaunch Settings",
   "type": "object",
+  "description": "Global defaults or project overrides. Omitted values inherit from the preceding configuration layer.",
   "additionalProperties": true,
   "properties": {
-    "conan": { "type": "boolean" },
-    "vcpkg": { "type": "boolean" },
-    "jsonls": { "type": "boolean" },
-    "write_schema_ref": { "type": "boolean" },
-    "ui": { "type": "object", "additionalProperties": true },
-    "runner": { "type": "object", "additionalProperties": true }
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference for editor support"
+    },
+    "conan": {
+      "type": "boolean",
+      "description": "Enable the Conan dependency manager and its commands.",
+      "default": true
+    },
+    "vcpkg": {
+      "type": "boolean",
+      "description": "Enable the vcpkg dependency manager and its commands.",
+      "default": false
+    },
+    "jsonls": {
+      "type": "boolean",
+      "description": "Automatically register OrchLaunch JSON schemas with the JSON language server.",
+      "default": true
+    },
+    "write_schema_ref": {
+      "type": "boolean",
+      "description": "Write a $schema URL into OrchLaunch JSON files when saving.",
+      "default": false
+    },
+    "silent": {
+      "type": "boolean",
+      "description": "Suppress the warning on setup when no OrchLaunch project is found.",
+      "default": false
+    },
+    "ui": {
+      "type": "object",
+      "description": "OrchLaunch user interface options.",
+      "additionalProperties": true,
+      "properties": {
+        "backend": {
+          "type": "string",
+          "description": "JSON editing UI backend.",
+          "enum": [
+            "buffer"
+          ],
+          "default": "buffer"
+        },
+        "picker": {
+          "type": "string",
+          "description": "Selection UI. visual uses OrchLaunch floating lists; select delegates to vim.ui.select.",
+          "enum": [
+            "visual",
+            "select"
+          ],
+          "default": "visual"
+        },
+        "virtual_text": {
+          "type": "boolean",
+          "description": "Show contextual virtual text in configuration buffers.",
+          "default": true
+        },
+        "edit": {
+          "type": "object",
+          "description": "Configuration JSON editor behavior.",
+          "additionalProperties": false,
+          "properties": {
+            "window": {
+              "type": "string",
+              "description": "Open configuration editors in a floating window, horizontal/vertical split, or tab.",
+              "enum": [
+                "float",
+                "split",
+                "vsplit",
+                "tab"
+              ],
+              "default": "float"
+            },
+            "fold_others": {
+              "type": "boolean",
+              "description": "Fold other configuration entries when editing a selected entry.",
+              "default": false
+            },
+            "close_on_write": {
+              "type": "boolean",
+              "description": "Close the configuration editing window after writing.",
+              "default": true
+            }
+          }
+        },
+        "completion": {
+          "type": "object",
+          "description": "Completion in OrchLaunch input fields. Explicit values override inherited settings.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable completion suggestions in input fields.",
+              "default": true
+            },
+            "auto": {
+              "type": "boolean",
+              "description": "Automatically show native completion while typing. Tab and Ctrl-Space also request suggestions.",
+              "default": false
+            },
+            "backend": {
+              "type": "string",
+              "description": "Completion engine. native uses Neovim's built-in popup; blink uses blink.cmp when available.",
+              "enum": [
+                "native",
+                "blink"
+              ],
+              "default": "native"
+            },
+            "providers": {
+              "type": "array",
+              "description": "Providers used for path fields. An empty list disables both providers.",
+              "items": {
+                "type": "string",
+                "description": "Suggestion provider.",
+                "enum": [
+                  "macros",
+                  "paths"
+                ]
+              },
+              "default": [
+                "macros",
+                "paths"
+              ],
+              "uniqueItems": true
+            },
+            "variables": {
+              "type": "object",
+              "description": "Custom macro aliases. Each key is the new macro name and its value is an existing OrchLaunch macro name.",
+              "additionalProperties": {
+                "type": "string",
+                "description": "Existing OrchLaunch macro to expand.",
+                "enum": [
+                  "workspace",
+                  "orch",
+                  "globalOrch",
+                  "buildDir",
+                  "sourceDir",
+                  "cmake_dir",
+                  "cmakeroot",
+                  "conanfiledir",
+                  "buildType",
+                  "toolchain",
+                  "target",
+                  "targetPath",
+                  "targetName",
+                  "targetDir",
+                  "sourceParentDir",
+                  "projectName",
+                  "projectDir",
+                  "userHome",
+                  "tempDir",
+                  "tmp",
+                  "osName"
+                ]
+              },
+              "examples": [
+                {
+                  "project_source": "sourceDir"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "description": "Process and CMake execution settings.",
+      "additionalProperties": true,
+      "properties": {
+        "cmake_terminal": {
+          "description": "auto opens a terminal when a UI is attached; true always opens one; false captures output with vim.system.",
+          "enum": [
+            "auto",
+            true,
+            false
+          ],
+          "default": "auto"
+        }
+      }
+    }
   }
 }

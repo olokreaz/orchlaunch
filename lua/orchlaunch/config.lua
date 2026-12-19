@@ -78,6 +78,8 @@ end
 --- decode back to the same empty table, so old files that contain `{}` keep
 --- loading. `tests/schema_check.lua` keeps this set in sync with the schemas.
 M.LIST_KEYS = {
+    Add = true,
+    Remove = true,
     args = true,
     argv = true,
     build_args = true,
@@ -85,8 +87,10 @@ M.LIST_KEYS = {
     configure_args = true,
     install_args = true,
     fallback_flags = true,
+    fallbackFlags = true,
     namespaces = true,
     profiles = true,
+    providers = true,
     toolchains = true,
     tools = true,
 }

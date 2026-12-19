@@ -20,11 +20,11 @@ orch.create_project(root)
 
 -- ---- mappings ----------------------------------------------------------------
 local mappings = schemas.mappings()
-h.eq("six schema mappings", #mappings, 6)
+h.eq("six project and four global schema mappings", #mappings, 10)
 for _, mapping in ipairs(mappings) do
     local path = vim.uri_to_fname(mapping.url)
     h.check(("%s points at an existing schema file"):format(mapping.fileMatch[1]), vim.fn.filereadable(path) == 1, mapping.url)
-    h.check("fileMatch is limited to .orch files", mapping.fileMatch[1]:find("/.orch/", 1, true) ~= nil)
+    h.check("fileMatch is limited to .orch files or global folder", mapping.fileMatch[1]:find("/.orch/", 1, true) ~= nil or mapping.folderUri == vim.uri_from_fname(require("orchlaunch.global").directory()))
     h.check("url is a file:// url", mapping.url:sub(1, 8) == "file:///", mapping.url)
 end
 h.eq("github urls cover the six files", vim.tbl_count(schemas.github_urls()), 6)
@@ -112,7 +112,7 @@ local urls = {}
 for _, entry in ipairs(sent) do
     urls[#urls + 1] = entry.url
 end
-h.eq("user schema + six of ours", #sent, 7)
+h.eq("user schema + ten of ours", #sent, 11)
 h.check("the user's own schema is kept", vim.tbl_contains(urls, user_schema.url), vim.inspect(urls))
 for _, mapping in ipairs(mappings) do
     h.check("registered: " .. mapping.fileMatch[1], vim.tbl_contains(urls, mapping.url))
@@ -125,7 +125,7 @@ vim.lsp.buf_attach_client(buf2, id)
 vim.wait(300)
 local last = config_notifications(received)
 local final = last[#last].settings.json.schemas
-h.eq("no duplicates after a second attach", #final, 7)
+h.eq("no duplicates after a second attach", #final, 11)
 
 -- check_info reflects reality
 local info = schemas.check_info()
