@@ -120,14 +120,68 @@ uses `cmake --preset`, build uses `cmake --build --preset`, test uses
 `ctest --preset`. The manual fields remain the fallback when no preset is
 selected.
 
+## Global settings and project inheritance
+
+Run `:OrchLaunchSettings` from any directory and select a document to edit.
+By default the files live under `stdpath("config")/orchlaunch`
+(usually `~/.config/nvim/orchlaunch`).
+
+| File | Purpose |
+| --- | --- |
+| `settings.json` | UI, runner and dependency-manager settings |
+| `language_engine.json` | Language-specific defaults |
+| `toolchain.json` | Shared named compiler and debugger toolchains |
+| `external_tools.json` | Shared named external tools |
+
+The precedence is built-in defaults, Lua setup, global JSON, project JSON.
+Objects inherit by field, arrays replace earlier arrays, and explicit false
+values override inherited true values. Named toolchains and tools merge by
+name, with project fields overriding shared entries. Removing a local override
+restores the inherited value. Project files are kept in `.orch` and remain
+portable. Use `:OrchLaunchProjectSettings` to edit the project's general overrides.
+A different global location can be supplied as `setup({ global_config_dir = "/path/to/orchlaunch" })`.
+
+For common form input, put the following inside the global or project
+`settings.json`.
+
+```json
+{
+  "ui": {
+    "completion": {
+      "enabled": true,
+      "auto": true,
+      "backend": "native",
+      "providers": ["macros", "paths"],
+      "variables": { "project_source": "sourceDir" }
+    }
+  }
+}
+```
+
+Press Tab or Ctrl-Space to complete, Enter to accept a suggestion or submit
+the field, and Esc to cancel. A path such as `${cmake_dir}/src/` retains its
+macro spelling while suggestions look up the expanded filesystem location.
+Choose `backend: "blink"` to use an installed blink.cmp. CMake preset fields
+use CMake macros such as `${sourceDir}` and `$env{NAME}`.
+
 ## CMake presets — `CMakePresets.json`
 
 `CMakePresets.json` and `CMakeUserPresets.json` are read from the CMake project
 directory of the active profile.
 `include` directives are followed recursively and presets are resolved through
 `inherits` (dict fields such as `cacheVariables` and `environment` are merged;
-arrays are replaced; `hidden` presets are resolvable but never offered in the
-UI). `CMakeUserPresets.json` overrides `CMakePresets.json`.
+arrays are replaced; hidden presets can be edited in the workspace and are excluded
+from runnable selections). CMake requires unique preset names within each preset
+type across both documents and their includes. Earlier entries in an
+`inherits` list take precedence over later ones.
+
+Open `:OrchLaunchPresets` for the document workspace. Choose Configure, Build,
+Test, Package or Workflow, or browse the individual source documents. Use the
+on-screen actions to create, edit, duplicate or remove entries, review the
+pending diff, validate/apply the draft, reload or discard it. New entries can
+be saved in either root document. Included files retain their original location.
+Execution uses the local CMake/CTest/CPack preset commands after validation.
+A modified file on disk blocks saving the draft until the conflict is resolved.
 
 Importing presets is explicit: `:OrchLaunchImportCMakePresets` (or **Import
 presets** in the profile manager) creates one **disabled** profile per visible
@@ -244,7 +298,8 @@ Both paths are exercised by `tests/clangd_compile_commands_test.lua`.
 
 #### clangd configuration — `language_engine.json` (per-language, with inheritance)
 
-The clangd (language engine) configuration is a dedicated project file,
+The clangd (language engine) configuration is stored globally in
+`stdpath("config")/orchlaunch/language_engine.json` and per project in
 `.orch/language_engine.json`, edited with `:OrchLaunchLanguageEngine` (or the
 `language_engine` entry of `:OrchLaunchEdit`). It is organized **per
 language**, so it can grow beyond C/C++ later:
@@ -255,19 +310,54 @@ language**, so it can grow beyond C/C++ later:
 }
 ```
 
-The effective configuration per language is resolved from **three layers,
+The effective configuration per language is resolved from **four layers,
 each overriding the previous one**:
 
 ```
 1. built-in defaults   every option present, extra features OFF
 2. Lua setup           orchlaunch.setup({ language_engine = { cpp = { ... } } })
-3. language_engine.json (project overrides)
+3. global language_engine.json
+4. project .orch/language_engine.json (explicit overrides)
 ```
 
 So a plugin/user can pre-fill behavior in the Lua setup call, and any project
 can override it in JSON. The JSON file is created empty on purpose: only
 values you explicitly write count as overrides, so the file never shadows the
 setup layer with defaults.
+
+To enable C++ completion ranking, put this in the global language engine
+document. Per-project overrides can change any individual option.
+
+```json
+{
+  "cpp": {
+    "completion": {
+      "enabled": true,
+      "ranking": {
+        "project_symbols": 100,
+        "local_variables": 90,
+        "class_members": 80,
+        "standard_library": 50,
+        "external_libraries": 30
+      },
+      "filters": {
+        "namespaces": ["std::__detail"],
+        "deprecated": false,
+        "macros": true
+      },
+      "auto_include": true
+    }
+  }
+}
+```
+
+The blink.cmp adapter combines these weights with its existing fuzzy score and
+clangd's completion order. Classification uses lexical declarations when a
+Tree-sitter parser is installed, LSP kinds, known namespace/header information
+and asynchronous workspace symbol lookups. Items with unknown origins receive
+a neutral bonus. Namespace and macro filters depend on available metadata.
+The clangd header-insertion flag and the Blink acceptance edits respect
+`auto_include`; non-include edits are preserved.
 
 The options are **meaningful** — no raw LSP jargon:
 
@@ -659,6 +749,9 @@ Known limits: attaching to an existing PID may be blocked by
 | `:OrchLaunchCMake` | Manage CMake profiles |
 | `:OrchLaunchVcpkg` | Open the dependency workspace when `vcpkg = true` |
 | `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a selected profile |
+| `:OrchLaunchSettings` | Open global settings |
+| `:OrchLaunchProjectSettings` | Edit project overrides |
+| `:OrchLaunchPresets` | Edit and run CMake presets |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
 | `:OrchLaunchOutput` | Toggle the CMake output window |

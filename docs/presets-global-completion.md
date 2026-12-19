@@ -1,12 +1,12 @@
 # План развития UI, CMake Presets и Language Engine
 
-Статус — проектирование. Продолжение [общего UI API](ui-workspace.md).
+Статус — G1–G6 реализованы и проверены. Продолжение [общего UI API](ui-workspace.md).
 
 Цель — использовать один механизм ввода с completion в интерфейсах OrchLaunch,
 создать полноценный редактор стандартных файлов CMake presets и поддержать
 глобальную пользовательскую конфигурацию, включая политику C/C++ completion.
 
-## Что уже реализовано
+## Исходное состояние перед G1
 
 | Компонент | Сейчас | Следующая задача |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ workspace:input_field({
     enabled = true,
     auto = true,
     providers = { "macros", "paths" },
-    variables = { cmake_dir = "source_dir" },
+    variables = { project_source = "sourceDir" },
   },
 }, function(raw, resolved)
   -- raw — значение для JSON, resolved — путь для файлового API
@@ -272,6 +272,14 @@ project, стандартная библиотека до generic external). И�
 | G5 | Политика C++ completion и редактор Language Engine. Unit: веса, неизвестные категории, deprecated, namespaces, macro metadata. Реальный clangd + blink: предложения локальных/member/std/project/dependency, auto-include в обоих режимах, независимые настройки разных проектов. |
 | G6 | Интеграция, документация и приёмка. Полный `make lint`, `make e2e`, регрессии новых областей, проверка UI в wide/narrow Neovim и отдельном тестовом профиле. |
 
-Каждый этап проверяется и оформляется отдельным коммитом. Результат —
+Приёмка: `make lint` проходит без ошибок и предупреждений, `make e2e`
+проходит Lua-тесты и функциональные тесты отладки в tmux. Дополнительно
+проверены реальные configure/build/test/package/workflow presets, конфликт
+сохранения, два проекта с глобальными настройками, C++ completion через
+реальный clangd и адаптер blink, размеры workspace 120×40 и 60×20.
+Происхождение символов и фильтрация макросов зависят от метаданных LSP;
+неизвестные символы получают нейтральную оценку.
+
+Каждый этап проверен и оформлен отдельным коммитом. Результат —
 глобальная и проектная конфигурация, общие completion-enabled формы и
 полноценный CMake Presets workspace, с настраиваемой политикой C++ completion.

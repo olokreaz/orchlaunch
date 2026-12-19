@@ -123,4 +123,9 @@ if new_client then
     end
 end
 h.check("real clangd returns completion response", response and response.result ~= nil)
+h.write(state.orch_dir() .. "/language_engine.json", '{"cpp":{"completion":{"enabled":true,"auto_include":true}}}')
+state.setup(root)
+local updated = require("orchlaunch.clangd").start_config(cmake.read_compile_commands())
+h.check("auto include enabled selects IWYU", updated and vim.tbl_contains(updated.cmd, "--header-insertion=iwyu")
+    and not vim.tbl_contains(updated.cmd, "--header-insertion=never"))
 h.done("clangd option e2e")

@@ -11,6 +11,8 @@ project(PresetEditor C)
 add_executable(hello main.c)
 enable_testing()
 add_test(NAME hello COMMAND hello)
+install(TARGETS hello DESTINATION bin)
+include(CPack)
 ]]
 )
 h.write(root .. "/main.c", "int main(void) { return 0; }\n")
@@ -29,6 +31,18 @@ h.eq(
 )
 h.eq("stage build in user file", session:add(user, "build", { name = "dev-build", configurePreset = "dev" }), true)
 h.eq("stage test in user file", session:add(user, "test", { name = "dev-test", configurePreset = "dev" }), true)
+local major, minor = vim.fn.system({ "cmake", "--version" }):match("cmake version (%d+)%.(%d+)")
+local supports_workflow = tonumber(major) > 3 or (tonumber(major) == 3 and tonumber(minor) >= 25)
+if supports_workflow then
+    h.eq("set document version 6", session:set_version(user, 6), true)
+    h.eq("stage package preset", session:add(user, "package", {name = "dev-package", configurePreset = "dev", generators = {"TGZ"}}), true)
+    h.eq("stage workflow preset", session:add(user, "workflow", {name = "dev-workflow", steps = {
+        {type = "configure", name = "dev"},
+        {type = "build", name = "dev-build"},
+        {type = "test", name = "dev-test"},
+        {type = "package", name = "dev-package"},
+    }}), true)
+end
 h.eq("preview does not create files", vim.fn.filereadable(user), 0)
 h.contains("preview includes new file", table.concat(session:preview(), "\n"), "dev-build")
 local configure = session:rows("configure")[1]
@@ -48,7 +62,9 @@ h.eq(
     "${sourceDir}/out/debug"
 )
 local reopened = Editor.new(root)
-for _, kind in ipairs({ "configure", "build", "test" }) do
+local run_kinds = { "configure", "build", "test" }
+if supports_workflow then vim.list_extend(run_kinds, { "package", "workflow" }) end
+for _, kind in ipairs(run_kinds) do
     local done
     h.eq(
         "run " .. kind .. " preset",
@@ -88,5 +104,11 @@ h.contains(
     table.concat(vim.api.nvim_buf_get_lines(view.panes.list.buf, 0, -1, false), "\n"),
     "debug"
 )
+for _, size in ipairs({ {120, 40}, {60, 20} }) do
+    vim.o.columns, vim.o.lines = size[1], size[2]
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    h.check("workspace fits " .. size[1] .. " columns", vim.api.nvim_win_is_valid(view.panes.list.win)
+        and vim.api.nvim_win_get_width(view.panes.list.win) <= size[1])
+end
 view:close()
 h.done("preset editor workflow")

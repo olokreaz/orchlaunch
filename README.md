@@ -9,7 +9,7 @@ configurations, toolchains, external tools, CMake profiles/presets and CMake
 target discovery — driven from JSON files inside a `.orch` project.
 
 Development roadmap: [C/C++ Project Manager](FUTURES.md) and
-[Build Profiles Matrix design](docs/build-profiles-matrix.md).
+[Global settings, presets and completion](docs/presets-global-completion.md).
 
 ```
 :OrchLaunch
@@ -50,7 +50,14 @@ Development roadmap: [C/C++ Project Manager](FUTURES.md) and
   with build/run/debug/edit actions.
 - **CMake presets** — reads `CMakePresets.json` / `CMakeUserPresets.json`,
   resolves `inherits` and `include`, expands macros, and can import presets as
-  disabled profiles.
+  disabled profiles. Open `:OrchLaunchPresets` to browse, create, edit and run
+  configure/build/test/package/workflow presets with a draft and diff before saving.
+- **Global settings** — `:OrchLaunchSettings` edits user-wide defaults, tools,
+  toolchains and language engine configuration in `stdpath("config")/orchlaunch`.
+  Explicit project overrides in `.orch` take precedence automatically.
+- **Configurable completion** — shared input fields support path macros, filesystem
+  suggestions and optional blink.cmp. C++ completion can apply configurable
+  category weights, filters and auto-include through the language engine.
 - **CMake target discovery** — via the CMake File API (`codemodel-v2`), with
   automatic native run configurations for every target (executables,
   static/shared/module/object libraries and custom targets).
@@ -508,6 +515,10 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchConan` | Open the Conan 2 workspace |
 | `:OrchLaunchVcpkg` | Open the vcpkg workspace when enabled |
 | `:OrchLaunchCMakeProject` | Set the CMakeLists.txt for a profile |
+| `:OrchLaunchSettings` | Manage global settings |
+| `:OrchLaunchProjectSettings` | Edit project settings overrides |
+| `:OrchLaunchLanguageEngine` | Edit project language engine overrides |
+| `:OrchLaunchPresets` | Browse, edit and run CMake presets |
 | `:OrchLaunchImportCMakePresets` | Import CMake presets as disabled profiles |
 | `:OrchLaunchLoadCMake` | Configure the project and load its CMake targets |
 | `:OrchLaunchOutput` | Toggle the CMake output window |

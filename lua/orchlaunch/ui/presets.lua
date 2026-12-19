@@ -359,7 +359,8 @@ function M.open(source)
             local function edit_variable(name)
                 local current = effective[name]
                 local function typed(type_name)
-                    local value = type(current) == "table" and current.value or current
+                    local value = current
+                    if type(current) == "table" then value = current.value end
                     if value == vim.NIL then
                         value = nil
                     end

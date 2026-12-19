@@ -10,6 +10,7 @@ orch.setup({
     root = root,
     global_config_dir = folder,
     silent = true,
+    ui = { edit_window = "split" },
     language_engine = { cpp = { sync = false, fallback_flags = { "setup" } } },
 })
 h.eq("global settings command available without project", vim.fn.exists(":OrchLaunchSettings"), 2)
@@ -37,9 +38,11 @@ h.eq(
     global.save("external_tools", { tools = { { name = "Generate", program = "bin/tool" } } }),
     true
 )
-h.eq("global settings save", global.save("settings", { runner = { cmake_terminal = false } }), true)
+h.eq("global settings save", global.save("settings", { runner = { cmake_terminal = false }, ui = { edit = { window = "tab" } } }), true)
 options.reload_global()
 h.eq("global option applied", options.get().runner.cmake_terminal, false)
+h.eq("global canonical option overrides setup alias", options.get().ui.edit.window, "tab")
+h.eq("public config follows reload", orch.config.ui.edit.window, "tab")
 orch.create_project(root .. "/project")
 state.add_cmake_profile({ name = "Dev", toolchain = "Clang" })
 h.eq("global toolchain resolved in project", require("orchlaunch.cmake").cmake_program(), folder .. "/bin/cmake")
@@ -77,6 +80,12 @@ h.write(global.path("language_engine"), '{"cpp":{"sync":false}}')
 h.eq("stale global write refused", global.save("language_engine", snapshot), false)
 global.reload()
 h.eq("external global edit recognized", engine.resolve("cpp").sync, false)
+h.write(global.path("settings"), '{"runner":{"cmake_terminal":true}}')
+global.get("settings")
+h.check("reload detects changes even after a prior read", global.reload())
+options.reload_global()
+h.eq("global option updated after prior read", options.get().runner.cmake_terminal, true)
+h.eq("unchanged global data does not reload twice", global.reload(), false)
 local view = require("orchlaunch.ui.settings").open()
 h.check("global settings workspace opens", view.panes.list.win ~= nil)
 view:close()

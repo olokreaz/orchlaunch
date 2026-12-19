@@ -92,6 +92,7 @@ function M.open(opts, submit, on_close)
     local blink
     if backend == "blink" then
         local ok, module = pcall(require, "blink.cmp")
+        if ok then require("orchlaunch.completion.ranking").attach_blink() end
         if ok and require("blink.cmp.config").sources.providers.orchlaunch then
             blink = module
         else
@@ -148,7 +149,11 @@ function M.open(opts, submit, on_close)
         end
         local cursor = api.nvim_win_get_cursor(popup.win)
         if backend == "blink" then
-            blink.show({ providers = { "orchlaunch" } })
+            if blink.is_visible() then
+                blink.select_next()
+            else
+                blink.show({ providers = { "orchlaunch" } })
+            end
             return
         end
         local matches = complete(value():sub(1, cursor[2]))
@@ -161,11 +166,17 @@ function M.open(opts, submit, on_close)
     popup:map("i", "<S-Tab>", function()
         if vim.fn.pumvisible() == 1 then
             feed("<C-p>")
+        elseif backend == "blink" and blink.is_visible() then
+            blink.select_prev()
         end
     end)
     local function accept()
         if vim.fn.pumvisible() == 1 then
             return feed("<C-y>")
+        end
+        if backend == "blink" and blink.is_visible() then
+            blink.select_and_accept()
+            return
         end
         if api.nvim_buf_line_count(popup.buf) > 1 then
             return preview("Enter a single path")

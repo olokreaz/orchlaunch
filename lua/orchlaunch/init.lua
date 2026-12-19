@@ -115,10 +115,11 @@ local function install_autocmds()
             pcall(function()
                 require("orchlaunch.ui").apply_theme()
             end)
+            require("orchlaunch.completion.ranking").attach_blink()
         end,
     })
 
-    vim.api.nvim_create_autocmd({ "InsertEnter", "LspAttach", "VimEnter" }, {
+    vim.api.nvim_create_autocmd({ "InsertEnter", "LspAttach" }, {
         group = group,
         callback = function()
             vim.schedule(function() require("orchlaunch.completion.ranking").attach_blink() end)

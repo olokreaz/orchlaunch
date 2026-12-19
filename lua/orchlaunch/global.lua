@@ -2,7 +2,7 @@
 -- override values they explicitly declare.
 local config = require("orchlaunch.config")
 local M = {}
-local directory, cache = nil, {}
+local directory, cache, applied = nil, {}, {}
 local templates = {
     settings = {},
     language_engine = {},
@@ -19,7 +19,7 @@ function M.setup(path)
     local next_dir = path and vim.fs.normalize(vim.fn.fnamemodify(path, ":p"))
         or vim.fs.joinpath(vim.fn.stdpath("config"), "orchlaunch")
     if directory ~= next_dir then
-        directory, cache = next_dir, {}
+        directory, cache, applied = next_dir, {}, {}
     end
 end
 
@@ -87,16 +87,15 @@ function M.get(key)
 end
 
 function M.reload()
-    local previous = vim.deepcopy(cache)
+    local changed = false
     for key in pairs(templates) do
-        M.get(key)
-    end
-    for key, entry in pairs(cache) do
-        if not previous[key] or not vim.deep_equal(previous[key].data, entry.data) then
-            return true
+        local data = M.get(key)
+        if not vim.deep_equal(applied[key], data) then
+            changed = true
+            applied[key] = vim.deepcopy(data)
         end
     end
-    return false
+    return changed
 end
 
 function M.save(key, document)

@@ -64,20 +64,11 @@ local setup_values = {}
 local project_values = {}
 local global_values = defaults()
 
-local function normalize(merged, opts)
+local function normalize(merged)
     local ui = type(merged.ui) == "table" and merged.ui or defaults().ui
     if type(ui.edit) ~= "table" then
         ui.edit = defaults().ui.edit
     end
-    if type(opts.ui) == "table" then
-        if opts.ui.edit_window ~= nil then
-            ui.edit.window = opts.ui.edit_window
-        end
-        if opts.ui.fold_others ~= nil then
-            ui.edit.fold_others = opts.ui.fold_others
-        end
-    end
-
     if not BACKENDS[ui.backend] then
         vim.notify(
             ("[orchlaunch] unknown ui.backend %q; using \"buffer\""):format(tostring(ui.backend)),
@@ -130,12 +121,20 @@ local function public_settings(document)
 end
 
 local function rebuild()
-    current = normalize(require("orchlaunch.global").merge(global_values, project_values), setup_values)
+    local next_options = normalize(require("orchlaunch.global").merge(global_values, project_values))
+    for key in pairs(current) do current[key] = nil end
+    for key, value in pairs(next_options) do current[key] = value end
     return current
 end
 
 function M.setup(opts)
     setup_values = vim.deepcopy(type(opts) == "table" and opts or {})
+    if type(setup_values.ui) == "table" then
+        local ui = setup_values.ui
+        ui.edit = type(ui.edit) == "table" and ui.edit or {}
+        if ui.edit_window ~= nil then ui.edit.window = ui.edit_window end
+        if ui.fold_others ~= nil then ui.edit.fold_others = ui.fold_others end
+    end
     local global = require("orchlaunch.global")
     global.setup(setup_values.global_config_dir)
     global_values = global.merge(global.merge(defaults(), setup_values), public_settings(global.get("settings")))
