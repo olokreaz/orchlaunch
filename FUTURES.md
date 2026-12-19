@@ -34,6 +34,10 @@ CTest и LLVM-интеграций.
 - [ ] P3 CMake Graph — визуализация зависимостей между targets.
 - [ ] P3 Build History — длительность и результаты сборок, причины ошибок, сравнение запусков.
 
+### План следующего этапа
+
+- [ ] Глобальные настройки OrchLaunch, общие UI-поля с completion, CMake Presets Workspace и клиентское ранжирование C/C++ completion. [План G1–G6](docs/presets-global-completion.md).
+
 ## Ядро (config/state/project)
 - [x] Создание `.orch/` проекта (`project.create`), поиск вверх по дереву (`project.locate`)
 - [x] Единое хранилище состояния (`state`) с загрузкой/перезагрузкой всех файлов

@@ -31,6 +31,7 @@ function M.load(root)
     if not found then
         require("orchlaunch.breakpoints").clear_live()
         state.reset()
+        commands.register()
         return nil
     end
 
@@ -43,6 +44,7 @@ function M.load(root)
         return nil, message
     end
 
+    commands.register()
     local breakpoints_ok, breakpoints_err = pcall(function()
         require("orchlaunch.breakpoints").load()
     end)
@@ -69,7 +71,13 @@ local function install_autocmds()
     })
 
     local function reload_if_changed()
+        if require("orchlaunch.global").reload() then
+            options.reload_global()
+            commands.register()
+            schemas.setup(options.get())
+        end
         if state.is_loaded() and state.reload_if_changed() then
+            commands.register()
             require("orchlaunch.breakpoints").load()
         end
     end
@@ -77,10 +85,11 @@ local function install_autocmds()
     vim.api.nvim_create_autocmd("BufWritePost", {
         group = group,
         callback = function(args)
-            if not state.is_loaded() then
+            if require("orchlaunch.global").is_file(vim.api.nvim_buf_get_name(args.buf)) then
+                reload_if_changed()
                 return
             end
-            if vim.fs.dirname(vim.fs.normalize(args.file)) == state.orch_dir() then
+            if state.is_loaded() and vim.fs.dirname(vim.fs.normalize(args.file)) == state.orch_dir() then
                 reload_if_changed()
             end
         end,
@@ -160,6 +169,7 @@ function M.setup(opts)
     edit.setup_autocmds()
 
     local loaded, load_err = M.load(opts.root)
+    M.config = options.get()
     if not loaded and not opts.silent and not load_err then
         vim.notify("[orchlaunch] no .orch project found", vim.log.levels.WARN)
     end
@@ -253,6 +263,7 @@ function M.create_project(root)
         return nil
     end
 
+    commands.register()
     local breakpoints_ok, breakpoints_err = pcall(function()
         require("orchlaunch.breakpoints").load()
     end)

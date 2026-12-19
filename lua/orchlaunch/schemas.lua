@@ -34,15 +34,19 @@ function M.mappings()
     local schema_dir = get_schema_dir()
     return {
         {
+            fileMatch = { "**/.orch/settings.json", require("orchlaunch.global").path("settings") },
+            url = file_url(vim.fs.joinpath(schema_dir, "settings.schema.json"))
+        },
+        {
             fileMatch = { "**/.orch/run_configurations.json" },
             url = file_url(vim.fs.joinpath(schema_dir, "run_configurations.schema.json"))
         },
         {
-            fileMatch = { "**/.orch/external_tools.json" },
+            fileMatch = { "**/.orch/external_tools.json", require("orchlaunch.global").path("external_tools") },
             url = file_url(vim.fs.joinpath(schema_dir, "external_tools.schema.json"))
         },
         {
-            fileMatch = { "**/.orch/toolchain.json" },
+            fileMatch = { "**/.orch/toolchain.json", require("orchlaunch.global").path("toolchain") },
             url = file_url(vim.fs.joinpath(schema_dir, "toolchain.schema.json"))
         },
         {
@@ -50,7 +54,7 @@ function M.mappings()
             url = file_url(vim.fs.joinpath(schema_dir, "cmake_settings.schema.json"))
         },
         {
-            fileMatch = { "**/.orch/language_engine.json" },
+            fileMatch = { "**/.orch/language_engine.json", require("orchlaunch.global").path("language_engine") },
             url = file_url(vim.fs.joinpath(schema_dir, "language_engine.schema.json"))
         },
     }
@@ -64,6 +68,7 @@ function M.github_urls()
         external_tools = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/external_tools.schema.json",
         toolchain = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/toolchain.schema.json",
         cmake_settings = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/cmake_settings.schema.json",
+        settings = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/settings.schema.json",
         language_engine = "https://raw.githubusercontent.com/olokreaz/orchlaunch/master/schemas/language_engine.schema.json",
     }
 end
@@ -78,7 +83,7 @@ local function is_orch_buffer(bufnr)
     if name == "" then
         return false
     end
-    return vim.fs.normalize(name):find("/%.orch/") ~= nil
+    return vim.fs.normalize(name):find("/%.orch/") ~= nil or require("orchlaunch.global").is_file(name)
 end
 
 --- Gets the schema key for a buffer (run_configurations, external_tools, etc.)
@@ -93,6 +98,7 @@ local function get_schema_key(bufnr)
     if filename == "toolchain.json" then return "toolchain" end
     if filename == "cmake_settings.json" then return "cmake_settings" end
     if filename == "breakpoints.json" then return "breakpoints" end
+    if filename == "settings.json" then return "settings" end
     if filename == "language_engine.json" then return "language_engine" end
     return nil
 end

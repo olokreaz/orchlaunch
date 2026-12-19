@@ -60,15 +60,11 @@ local PICKERS = { visual = true, select = true }
 
 ---@type OrchOptions
 local current = defaults()
+local setup_values = {}
+local project_values = {}
+local global_values = defaults()
 
---- Normalizes user options (also accepts the flat aliases `ui.edit_window` and
---- `ui.fold_others`) and stores them.
----@param opts? table
----@return OrchOptions
-function M.setup(opts)
-    opts = type(opts) == "table" and opts or {}
-    local merged = vim.tbl_deep_extend("force", defaults(), opts)
-
+local function normalize(merged, opts)
     local ui = type(merged.ui) == "table" and merged.ui or defaults().ui
     if type(ui.edit) ~= "table" then
         ui.edit = defaults().ui.edit
@@ -124,13 +120,42 @@ function M.setup(opts)
     runner.cmake_terminal = cmake_terminal
     merged.runner = runner
 
-    current = merged
+    return merged
+end
+
+local function public_settings(document)
+    local result = vim.deepcopy(document or {})
+    result.root, result.global_config_dir, result.language_engine = nil, nil, nil
+    return result
+end
+
+local function rebuild()
+    current = normalize(require("orchlaunch.global").merge(global_values, project_values), setup_values)
     return current
+end
+
+function M.setup(opts)
+    setup_values = vim.deepcopy(type(opts) == "table" and opts or {})
+    local global = require("orchlaunch.global")
+    global.setup(setup_values.global_config_dir)
+    global_values = global.merge(global.merge(defaults(), setup_values), public_settings(global.get("settings")))
+    return rebuild()
+end
+
+function M.apply_project(document)
+    local next_values = public_settings(document)
+    if vim.deep_equal(next_values, project_values) then return current end
+    project_values = next_values
+    return rebuild()
 end
 
 ---@return OrchOptions
 function M.get()
     return current
+end
+
+function M.reload_global()
+    return M.setup(setup_values)
 end
 
 return M

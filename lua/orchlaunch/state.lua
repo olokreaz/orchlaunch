@@ -21,6 +21,7 @@ local function build_paths(orch_dir)
         cmake_settings = vim.fs.joinpath(orch_dir, "cmake_settings.json"),
         breakpoints = vim.fs.joinpath(orch_dir, "breakpoints.json"),
         language_engine = vim.fs.joinpath(orch_dir, "language_engine.json"),
+        settings = vim.fs.joinpath(orch_dir, "settings.json"),
     }
 end
 
@@ -293,6 +294,9 @@ local function load_state(root, orch_dir)
         return nil, err
     end
 
+    local settings
+    settings, err = config.load(paths.settings)
+    if not settings then return nil, err end
     local documents, last_seen = {}, {}
     for _, key in ipairs({
         "run_configurations",
@@ -300,7 +304,7 @@ local function load_state(root, orch_dir)
         "toolchain",
         "cmake_settings",
         "breakpoints",
-        "language_engine",
+        "language_engine", "settings",
     }) do
         local path = paths[key]
         local text = read_disk(path)
@@ -318,6 +322,7 @@ local function load_state(root, orch_dir)
         cmake = cmake,
         breakpoints = breakpoints,
         language_engine = language_engine,
+        settings = settings,
         runtime = {},
         documents = documents,
         last_seen = last_seen,
@@ -412,6 +417,7 @@ function M.setup(root, orch_dir)
     end
 
     state = loaded
+    require("orchlaunch.options").apply_project(state.settings)
     return state
 end
 
@@ -429,6 +435,7 @@ end
 --- Discards the loaded project.
 function M.reset()
     state = nil
+    require("orchlaunch.options").apply_project(nil)
 end
 
 ---@return string
@@ -470,12 +477,12 @@ end
 
 ---@return OrchExternalToolsConfig
 function M.external_tools()
-    return M.get().external_tools
+    return { tools = require("orchlaunch.global").named("external_tools", state and state.external_tools.tools or {}) }
 end
 
 ---@return OrchToolchainConfig
 function M.toolchains()
-    return M.get().toolchains
+    return { toolchains = require("orchlaunch.global").named("toolchain", state and state.toolchains.toolchains or {}) }
 end
 
 ---@return OrchLanguageEngine
@@ -884,39 +891,39 @@ end
 ---@param value OrchExternalTool
 ---@return OrchExternalTool
 function M.add_external_tool(value)
-    return add_named(M.external_tools(), "tools", value)
+    return add_named(M.get().external_tools, "tools", value)
 end
 
 ---@param name string
 ---@param value OrchExternalTool
 ---@return OrchExternalTool
 function M.update_external_tool(name, value)
-    return update_named(M.external_tools(), "tools", name, value)
+    return update_named(M.get().external_tools, "tools", name, value)
 end
 
 ---@param name string
 ---@return boolean
 function M.remove_external_tool(name)
-    return remove_named(M.external_tools(), "tools", name)
+    return remove_named(M.get().external_tools, "tools", name)
 end
 
 ---@param value OrchToolchain
 ---@return OrchToolchain
 function M.add_toolchain(value)
-    return add_named(M.toolchains(), "toolchains", value)
+    return add_named(M.get().toolchains, "toolchains", value)
 end
 
 ---@param name string
 ---@param value OrchToolchain
 ---@return OrchToolchain
 function M.update_toolchain(name, value)
-    return update_named(M.toolchains(), "toolchains", name, value)
+    return update_named(M.get().toolchains, "toolchains", name, value)
 end
 
 ---@param name string
 ---@return boolean
 function M.remove_toolchain(name)
-    return remove_named(M.toolchains(), "toolchains", name)
+    return remove_named(M.get().toolchains, "toolchains", name)
 end
 
 -- ============================================================================
@@ -953,6 +960,9 @@ local function replace_loaded(current, loaded)
     current.toolchains = loaded.toolchains
     current.cmake = loaded.cmake
     current.breakpoints = loaded.breakpoints
+    current.language_engine = loaded.language_engine
+    current.settings = loaded.settings
+    require("orchlaunch.options").apply_project(current.settings)
     current.documents = loaded.documents
     current.last_seen = loaded.last_seen
     current.runtime = {}
@@ -1091,7 +1101,7 @@ function M.reload_if_changed()
     end
 
     local changed = false
-    for _, key in ipairs({ "run_configurations", "external_tools", "toolchain", "cmake_settings", "breakpoints" }) do
+    for _, key in ipairs({ "run_configurations", "external_tools", "toolchain", "cmake_settings", "breakpoints", "language_engine", "settings" }) do
         local path = state.paths[key]
         if read_disk(path) ~= state.last_seen[path] then
             changed = true

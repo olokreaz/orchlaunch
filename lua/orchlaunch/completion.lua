@@ -36,6 +36,7 @@ end
 M.MACROS = {
     { label = "workspace", detail = "project root" },
     { label = "orch", detail = "the .orch directory" },
+    { label = "globalOrch", detail = "global OrchLaunch settings directory" },
     { label = "buildDir", detail = "CMake binary directory" },
     { label = "sourceDir", detail = "CMake source directory" },
     { label = "buildType", detail = "active build type (Debug, Release, ...)" },

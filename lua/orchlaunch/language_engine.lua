@@ -55,11 +55,7 @@ local setup_overrides = nil
 ---@param overrides? table
 ---@return table
 local function merge_layer(base, overrides)
-    local merged = vim.tbl_deep_extend("keep", vim.deepcopy(base), {})
-    if overrides then
-        merged = vim.tbl_deep_extend("force", merged, vim.deepcopy(overrides))
-    end
-    return merged
+    return require("orchlaunch.global").merge(base, overrides)
 end
 
 --- The merged RAW configuration for one language: defaults -> setup -> JSON.
@@ -70,6 +66,7 @@ function M.resolve(lang)
     local document = state.is_loaded() and state.language_engine() or nil
     local doc_lang = type(document) == "table" and document[lang]
     local merged = merge_layer(DEFAULT, setup_lang)
+    merged = merge_layer(merged, require("orchlaunch.global").get("language_engine")[lang])
     return merge_layer(merged, doc_lang)
 end
 

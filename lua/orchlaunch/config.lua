@@ -418,6 +418,7 @@ function M.expand(value, ctx)
     local function resolve(name, env)
         if name == "workspace" then return ctx.workspace or "" end
         if name == "orch" then return ctx.orch_dir or "" end
+        if name == "globalOrch" then return require("orchlaunch.global").directory() end
         if name == "projectName" then
             return vim.fs.basename(ctx.workspace or "")
         end

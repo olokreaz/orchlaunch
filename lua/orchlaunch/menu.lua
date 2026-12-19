@@ -186,6 +186,7 @@ local function actions()
         { label = "External tools", run = cmd("OrchLaunchExternalTools") },
         { label = "CMake profiles", run = cmd("OrchLaunchCMake") },
         { label = "Set CMakeLists.txt for a profile…", run = cmd("OrchLaunchCMakeProject") },
+        { label = "Global Settings", run = cmd("OrchLaunchSettings") },
         { label = "Reload .orch files", run = cmd("OrchLaunchReload") },
         { label = "Preflight check", run = cmd("OrchLaunchCheck") },
     }

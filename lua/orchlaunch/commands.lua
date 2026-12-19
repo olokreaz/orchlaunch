@@ -173,6 +173,7 @@ function M.register()
             return
         end
         state.reload()
+        M.register()
         require("orchlaunch.breakpoints").load()
         notify("configuration reloaded")
     end, { desc = "Reload the .orch configuration" })
@@ -396,6 +397,21 @@ function M.register()
         require("orchlaunch").edit("breakpoints")
     end, { desc = "Manage breakpoints" })
 
+    vim.api.nvim_create_user_command("OrchLaunchSettings", function()
+        require("orchlaunch.ui.settings").open()
+    end, { desc = "Edit global OrchLaunch settings" })
+
+    vim.api.nvim_create_user_command("OrchLaunchProjectSettings", function()
+        local state = ensure_loaded()
+        if not state then return end
+        local path = vim.fs.joinpath(state.orch_dir(), "settings.json")
+        if vim.fn.filereadable(path) == 0 then
+            local ok, err = require("orchlaunch.config").save(path, {})
+            if not ok then notify(err, ERROR); return end
+        end
+        vim.cmd.edit(vim.fn.fnameescape(path))
+    end, { desc = "Edit project overrides" })
+
     vim.api.nvim_create_user_command("OrchLaunchLanguageEngine", function()
         if not ensure_loaded() then return end
         local state = require("orchlaunch.state")
@@ -438,19 +454,25 @@ function M.register()
     -- =========================================================================
 
     local function open_toolchains()
+        local state = require("orchlaunch.state")
         require("orchlaunch.select").select_toolchain({
             prompt = "Edit which toolchain?",
             on_select = function(tc)
-                require("orchlaunch").edit("toolchain", tc.name)
+                if require("orchlaunch.global").has("toolchain", tc.name) and not vim.iter(state.get().toolchains.toolchains):any(function(item) return item.name == tc.name end) then
+                    require("orchlaunch.ui.settings").edit("toolchain", tc.name)
+                else require("orchlaunch").edit("toolchain", tc.name) end
             end,
         })
     end
 
     local function open_external_tools()
+        local state = require("orchlaunch.state")
         require("orchlaunch.select").select_external_tool({
             prompt = "Edit which external tool?",
             on_select = function(t)
-                require("orchlaunch").edit("external_tools", t.name)
+                if require("orchlaunch.global").has("external_tools", t.name) and not vim.iter(state.get().external_tools.tools):any(function(item) return item.name == t.name end) then
+                    require("orchlaunch.ui.settings").edit("external_tools", t.name)
+                else require("orchlaunch").edit("external_tools", t.name) end
             end,
         })
     end
