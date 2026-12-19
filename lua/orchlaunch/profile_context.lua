@@ -22,55 +22,14 @@ local M = {}
 ---@field errors string[]
 ---@field environments table<string, OrchEnvironment>
 
-local function preset_environment(preset, source, parent_env)
-    local environment = preset and type(preset.environment) == "table" and preset.environment or {}
-    local cache, resolving = {}, {}
-    local function resolve(key)
-        if cache[key] ~= nil then
-            return cache[key]
-        end
-        if resolving[key] then
-            return ""
-        end
-        local value = environment[key]
-        if value == nil then
-            return parent_env[key]
-        end
-        if value == vim.NIL then
-            return ""
-        end
-        resolving[key] = true
-        local expanded = presets.expand(tostring(value), {
-            source_dir = source,
-            source_parent_dir = vim.fs.dirname(source),
-            source_dir_name = vim.fs.basename(source),
-            file_dir = preset._file_dir or source,
-            preset_name = preset.name,
-            env = setmetatable({}, {
-                __index = function(_, name)
-                    return resolve(name)
-                end,
-            }),
-            penv = parent_env,
-        })
-        resolving[key] = nil
-        cache[key] = expanded
-        return expanded
-    end
-    local out = {}
-    for key in pairs(environment) do
-        out[key] = resolve(key)
-    end
-    return out
-end
-
-local function preset_value(preset, value, source, environment)
+local function preset_value(preset, value, source, environment, field)
     return presets.expand(value, {
         source_dir = source,
         source_parent_dir = vim.fs.dirname(source),
         source_dir_name = vim.fs.basename(source),
-        file_dir = preset._file_dir or source,
+        file_dir = presets.file_dir(preset, field) or source,
         preset_name = preset.name,
+        generator = preset.generator,
         env = environment,
         penv = vim.fn.environ(),
     })
@@ -110,6 +69,9 @@ function M.resolve(profile)
         if name and name ~= "" then
             if not discovered then
                 discovered = active and state.presets() or presets.discover(source)
+                for _, issue in ipairs(discovered and discovered.errors or {}) do
+                    errors[#errors + 1] = issue.file .. ": " .. issue.message
+                end
             end
             local value, err = presets.resolve(discovered, kind, name)
             resolved[kind] = vim.deepcopy(value)
@@ -177,11 +139,18 @@ function M.resolve(profile)
         vim.tbl_extend("force", {}, toolchain and toolchain.environment or {}, settings.environment or {})
     local parent_env =
         vim.tbl_extend("force", vim.fn.environ(), config.resolve_environment(base_environment, variables))
+    local function preset_environment(preset, directory, parent)
+        local values, err = presets.environment(preset, directory, parent)
+        if err and not vim.tbl_contains(errors, err) then
+            errors[#errors + 1] = err
+        end
+        return values
+    end
     local configure_env = preset_environment(configure, source, parent_env)
     local expanded_env = vim.tbl_extend("force", {}, parent_env, configure_env)
     local binary
     if configure and type(configure.binaryDir) == "string" and configure.binaryDir ~= "" then
-        binary = preset_value(configure, configure.binaryDir, source, expanded_env)
+        binary = preset_value(configure, configure.binaryDir, source, expanded_env, "binaryDir")
         if not config.is_absolute(binary) then
             binary = vim.fs.joinpath(source, binary)
         end
@@ -219,7 +188,7 @@ function M.resolve(profile)
                 source_dir = source,
                 source_parent_dir = vim.fs.dirname(source),
                 source_dir_name = vim.fs.basename(source),
-                file_dir = preset._file_dir or source,
+                file_dir = presets.file_dir(preset, "condition") or source,
                 preset_name = preset.name,
                 env = env,
                 penv = vim.fn.environ(),
@@ -256,7 +225,7 @@ function M.resolve(profile)
         if value then
             if configure then
                 local env = vim.tbl_extend("force", vim.fn.environ(), environments.configure)
-                value = preset_value(configure, value, source, env)
+                value = preset_value(configure, value, source, env, "cacheVariables." .. key)
             end
             definitions[key] = value
         end
@@ -272,11 +241,19 @@ function M.resolve(profile)
             or definitions.CMAKE_C_COMPILER_TARGET
     end
 
+    local install_dir = config.resolve_path(settings.install_dir, variables)
+    if configure and type(configure.installDir) == "string" and configure.installDir ~= "" then
+        install_dir = preset_value(configure, configure.installDir, source, expanded_env, "installDir")
+        if not config.is_absolute(install_dir) then
+            install_dir = vim.fs.joinpath(source, install_dir)
+        end
+        install_dir = vim.fs.normalize(install_dir)
+    end
     return {
         profile = settings,
         source_dir = source,
         binary_dir = binary,
-        install_dir = config.resolve_path(settings.install_dir, variables),
+        install_dir = install_dir,
         generator = generator,
         configuration = configuration,
         toolchain = toolchain,

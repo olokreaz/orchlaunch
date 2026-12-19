@@ -88,30 +88,21 @@ local function expand(value, ctx)
         dollar = "$",
     }
 
-    local result = value
-    for _ = 1, 20 do
-        local before = result
-
-        result = result:gsub("%$penv{([^}]+)}", function(name)
-            return penv[name] or env[name] or ""
-        end)
-        result = result:gsub("%$env{([^}]+)}", function(name)
-            return env[name] or ""
-        end)
-        result = result:gsub("%${([%w_]+)}", function(name)
-            local mapped = map[name]
-            if mapped ~= nil then
-                return mapped
+    map.generator = ctx.generator
+    return (
+        value:gsub("%$([%w_]*){([^}]+)}", function(namespace, name)
+            if namespace == "env" then
+                return env[name] or ""
             end
-            return "${" .. name .. "}"
+            if namespace == "penv" then
+                return penv[name] or ""
+            end
+            if namespace == "" and map[name] ~= nil then
+                return map[name]
+            end
+            return "$" .. namespace .. "{" .. name .. "}"
         end)
-
-        if result == before then
-            break
-        end
-    end
-
-    return result
+    )
 end
 
 ---@param value any
@@ -128,101 +119,164 @@ end
 ---@param list table[]?
 ---@param preset table
 ---@return table[]
-local function upsert(list, preset)
-    for index, existing in ipairs(list) do
-        if existing.name == preset.name then
-            list[index] = preset
-            return list
-        end
-    end
-
-    list[#list + 1] = preset
-    return list
+local function canonical(path)
+    return vim.uv.fs_realpath(path) or vim.fs.normalize(path)
 end
 
----@param path string
----@param result OrchCMakePresets
----@param seen table<string, boolean>
-local function collect_file(path, result, seen)
-    path = vim.fs.normalize(path)
-    if seen[path] then
+local minimum_version = { configure = 1, build = 2, test = 2, package = 6, workflow = 6 }
+
+local function diagnostic(result, path, message)
+    result.errors[#result.errors + 1] = { file = path, message = message }
+end
+
+local function include_path(value, source, file, version)
+    if type(value) ~= "string" or value == "" then
+        return nil, "include must be a non-empty string"
+    end
+    if version < 4 then
+        return nil, "include requires preset version 4"
+    end
+    if value:find("%$[%w_]*{") then
+        if version < 7 or value:find("%$env{") or value:find("%${presetName}") then
+            return nil, "Unsupported include macro"
+        end
+        if version < 9 and value:gsub("%$penv{[^}]+}", ""):find("%$[%w_]*{") then
+            return nil, "Include macro requires preset version 9"
+        end
+        local ctx = {
+            source_dir = source,
+            source_parent_dir = vim.fs.dirname(source),
+            source_dir_name = vim.fs.basename(source),
+            file_dir = vim.fs.dirname(file),
+            penv = vim.fn.environ(),
+        }
+        value = expand(value, ctx)
+        if value:find("%$[%w_]*{") then
+            return nil, "Unresolved include macro"
+        end
+    end
+    return canonical(config.is_absolute(value) and value or vim.fs.joinpath(vim.fs.dirname(file), value))
+end
+
+--- Collect all documents, preserving raw contents and include relationships.
+--- An optional overlay is used by the staged editor and never writes to disk.
+local function collect_file(path, result, stack, overlay, required)
+    path = canonical(path)
+    if stack[path] then
+        diagnostic(result, path, "Include cycle")
         return
     end
-    seen[path] = true
-
-    local data = read_json(path)
+    if result.documents[path] then
+        return
+    end
+    local data = overlay[path] or read_json(path)
     if not data then
+        if required or vim.uv.fs_stat(path) then
+            diagnostic(result, path, "Cannot read preset document")
+        end
         return
     end
-
+    if vim.islist(data) and next(data) then
+        diagnostic(result, path, "Preset document must be an object")
+        return
+    end
+    local version = data.version
+    if type(version) ~= "number" or version < 1 or version ~= math.floor(version) then
+        diagnostic(result, path, "Invalid preset version")
+        version = 1
+    end
+    local document = { path = path, data = vim.deepcopy(data), version = version, includes = {} }
+    result.documents[path] = document
     result.sources[#result.sources + 1] = path
-
-    if type(data.version) == "number" and (result.version == nil or data.version > result.version) then
-        result.version = data.version
+    result.version = math.max(result.version or 0, version)
+    stack[path] = true
+    local includes = data.include or {}
+    if type(includes) ~= "table" or (next(includes) and not vim.islist(includes)) then
+        diagnostic(result, path, "include must be an array")
+        includes = {}
     end
-
-    local dir = vim.fs.dirname(path)
-    local env = vim.fn.environ()
-
-    local includes = type(data.include) == "table" and data.include or {}
-
-    -- Includes are processed first so the including file overrides them.
+    if path == result.user_file and (overlay[result.project_file] or vim.uv.fs_stat(result.project_file)) then
+        document.includes[#document.includes + 1] = result.project_file
+        collect_file(result.project_file, result, stack, overlay, true)
+    end
     for _, included in ipairs(includes) do
-        local relative
-        if type(included) == "string" then
-            relative = included
-        elseif type(included) == "table" and type(included.path) == "string" then
-            relative = included.path
-        end
-
-        if relative then
-            local resolved = expand(relative, { file_dir = dir, env = env, penv = env })
-            if type(resolved) == "string" and resolved ~= "" then
-                if not config.is_absolute(resolved) then
-                    resolved = vim.fs.joinpath(dir, resolved)
-                end
-                collect_file(resolved, result, seen)
-            end
+        local target, err = include_path(included, result.root, path, version)
+        if not target then
+            diagnostic(result, path, err)
+        else
+            document.includes[#document.includes + 1] = target
+            collect_file(target, result, stack, overlay, true)
         end
     end
-
     for _, kind in ipairs(M.kinds) do
         local list = data[kind .. "Presets"]
-        if type(list) == "table" then
-            for _, preset in ipairs(list) do
-                if type(preset) == "table" and type(preset.name) == "string" and preset.name ~= "" then
-                    preset._file_dir = dir
-                    upsert(result[kind], preset)
+        if list ~= nil then
+            if version < minimum_version[kind] then
+                diagnostic(result, path, kind .. " presets require version " .. minimum_version[kind])
+            end
+            if type(list) ~= "table" or (next(list) and not vim.islist(list)) then
+                diagnostic(result, path, kind .. "Presets must be an array")
+            else
+                for index, raw in ipairs(list) do
+                    if type(raw) ~= "table" or type(raw.name) ~= "string" or raw.name == "" then
+                        diagnostic(result, path, "Invalid " .. kind .. " preset at index " .. index)
+                    else
+                        local preset = vim.deepcopy(raw)
+                        preset._file_dir, preset._file_path, preset._version, preset._index =
+                            vim.fs.dirname(path), path, version, index
+                        if M.find(result, kind, preset.name) then
+                            diagnostic(result, path, "Duplicate " .. kind .. " preset: " .. preset.name)
+                        end
+                        result[kind][#result[kind] + 1] = preset
+                    end
                 end
             end
         end
     end
+    stack[path] = nil
 end
 
---- Discovers every preset reachable from `root`.
----
---- `CMakeUserPresets.json` overrides `CMakePresets.json`; entries are keyed by
---- name within each kind, later files winning.
----@param root string
----@return OrchCMakePresets
-function M.discover(root)
-    ---@type OrchCMakePresets
+function M.discover(root, overlay)
+    root = canonical(root)
     local result = {
+        root = root,
         version = nil,
         sources = {},
+        documents = {},
+        errors = {},
         configure = {},
         build = {},
         test = {},
         package = {},
         workflow = {},
     }
-
-    local seen = {}
-    for _, file in ipairs(FILES) do
-        collect_file(vim.fs.joinpath(root, file), result, seen)
+    result.project_file = canonical(vim.fs.joinpath(root, FILES[1]))
+    result.user_file = canonical(vim.fs.joinpath(root, FILES[2]))
+    collect_file(result.project_file, result, {}, overlay or {}, false)
+    collect_file(result.user_file, result, {}, overlay or {}, false)
+    -- The project file cannot reach the user file, even through an include.
+    if M.reachable(result, result.project_file, result.user_file) then
+        diagnostic(result, result.project_file, "CMakePresets.json must not include CMakeUserPresets.json")
     end
-
     return result
+end
+
+function M.reachable(result, from, to, seen)
+    if from == to then
+        return true
+    end
+    seen = seen or {}
+    if seen[from] then
+        return false
+    end
+    seen[from] = true
+    local document = result.documents and result.documents[from]
+    for _, included in ipairs(document and document.includes or {}) do
+        if M.reachable(result, included, to, seen) then
+            return true
+        end
+    end
+    return false
 end
 
 --- True when no preset source file was found.
@@ -254,7 +308,7 @@ end
 ---@param ctx? table
 ---@return boolean?
 function M.condition(condition, ctx)
-    if condition == nil then
+    if condition == nil or condition == vim.NIL then
         return true
     end
 
@@ -268,6 +322,7 @@ function M.condition(condition, ctx)
         source_dir_name = ctx.source_dir_name,
         file_dir = ctx.file_dir,
         preset_name = ctx.preset_name,
+        generator = ctx.generator,
     }
 
     local function string_value(value)
@@ -293,13 +348,84 @@ function M.condition(condition, ctx)
 
     local evaluate
     evaluate = function(node)
-        if node == nil then
+        if node == nil or node == vim.NIL then
             return nil
         end
         if type(node) ~= "table" then
             return as_bool(node)
         end
 
+        if node.type then
+            local kind = node.type
+            if kind == "const" then
+                if type(node.value) == "boolean" then
+                    return node.value
+                end
+                return nil
+            end
+            if kind == "equals" or kind == "notEquals" then
+                if type(node.lhs) ~= "string" or type(node.rhs) ~= "string" then
+                    return nil
+                end
+                local equal = string_value(node.lhs) == string_value(node.rhs)
+                if kind == "notEquals" then
+                    return not equal
+                end
+                return equal
+            elseif kind == "inList" or kind == "notInList" then
+                if type(node.string) ~= "string" or type(node.list) ~= "table" then
+                    return nil
+                end
+                local found = false
+                for _, value in ipairs(node.list) do
+                    if string_value(value) == string_value(node.string) then
+                        found = true
+                        break
+                    end
+                end
+                if kind == "notInList" then
+                    return not found
+                end
+                return found
+            elseif kind == "matches" or kind == "notMatches" then
+                if type(node.string) ~= "string" or type(node.regex) ~= "string" then
+                    return nil
+                end
+                local ok, regex = pcall(vim.regex, "\\v" .. string_value(node.regex))
+                if not ok then
+                    return nil
+                end
+                local matched = regex:match_str(string_value(node.string)) ~= nil
+                if kind == "notMatches" then
+                    return not matched
+                end
+                return matched
+            elseif kind == "not" then
+                local value = evaluate(node.condition)
+                if value ~= nil then
+                    return not value
+                end
+                return nil
+            elseif kind == "allOf" or kind == "anyOf" then
+                if type(node.conditions) ~= "table" then
+                    return nil
+                end
+                for _, child in ipairs(node.conditions) do
+                    local value = evaluate(child)
+                    if value == nil then
+                        return nil
+                    end
+                    if kind == "allOf" and not value then
+                        return false
+                    end
+                    if kind == "anyOf" and value then
+                        return true
+                    end
+                end
+                return kind == "allOf"
+            end
+            return nil
+        end
         local op, arg = next(node)
         if op == "const" then
             return as_bool(arg)
@@ -371,15 +497,20 @@ end
 function M.visible(presets, kind, ctx)
     local out = {}
     for _, preset in ipairs(presets[kind] or {}) do
-        if preset.hidden ~= true then
-            local allowed = preset.condition == nil
-            if not allowed then
-                local preset_ctx = vim.tbl_extend("force", {}, ctx or {})
-                preset_ctx.preset_name = preset.name
-                preset_ctx.file_dir = preset._file_dir
-                allowed = M.condition(preset.condition, preset_ctx) == true
-            end
-            if allowed then
+        local resolved = M.resolve(presets, kind, preset.name)
+        if resolved and preset.hidden ~= true then
+            local source = (ctx and ctx.source_dir) or presets.root
+            local preset_ctx = vim.tbl_extend("force", {
+                source_dir = source,
+                source_parent_dir = source and vim.fs.dirname(source),
+                source_dir_name = source and vim.fs.basename(source),
+            }, ctx or {})
+            preset_ctx.preset_name = preset.name
+            preset_ctx.file_dir = M.file_dir(resolved, "condition")
+            local env = vim.tbl_extend("force", vim.fn.environ(), preset_ctx.env or {})
+            local environment, err = M.environment(resolved, preset_ctx.source_dir, env)
+            preset_ctx.env = vim.tbl_extend("force", env, environment)
+            if not err and M.condition(resolved.condition, preset_ctx) == true then
                 out[#out + 1] = preset
             end
         end
@@ -405,111 +536,253 @@ end
 -- ============================================================================
 
 local DICT_FIELDS = { cacheVariables = true, environment = true }
+local PRIVATE = { name = true, hidden = true, inherits = true, description = true, displayName = true }
 
---- Merges `child` over `parent`, deep-merging dict fields and dropping
---- `inherits` so resolved presets are self-contained.
----@param parent table
----@param child table
----@return table
-local function merge(parent, child)
-    local out = {}
-    for key, value in pairs(parent) do
-        out[key] = value
-    end
-
-    for key, value in pairs(child) do
-        if key ~= "inherits" then
-            if DICT_FIELDS[key] and type(value) == "table" and type(out[key]) == "table" then
-                local merged = {}
-                for item_key, item_value in pairs(out[key]) do
-                    merged[item_key] = item_value
-                end
-                for item_key, item_value in pairs(value) do
-                    merged[item_key] = item_value
-                end
-                out[key] = merged
+local function merge_values(base, values)
+    for key, value in pairs(values) do
+        if key:sub(1, 1) ~= "_" and key ~= "inherits" then
+            if DICT_FIELDS[key] and type(value) == "table" then
+                base[key] = vim.tbl_extend("force", type(base[key]) == "table" and base[key] or {}, vim.deepcopy(value))
+            elseif
+                type(value) == "table"
+                and not vim.islist(value)
+                and type(base[key]) == "table"
+                and not vim.islist(base[key])
+            then
+                base[key] = vim.tbl_deep_extend("force", base[key], vim.deepcopy(value))
             else
-                out[key] = value
+                base[key] = vim.deepcopy(value)
             end
         end
     end
-
-    out.inherits = nil
-    return out
 end
 
----@param name string
----@param map table<string, table>
----@param cache table<string, table>
----@param stack table<string, boolean>
----@return table?
----@return string? error
-local function resolve_one(name, map, cache, stack)
+local function merge_parent(result, parent)
+    local inherited = vim.deepcopy(parent)
+    for key in pairs(PRIVATE) do
+        inherited[key] = nil
+    end
+    if inherited.condition == vim.NIL then
+        inherited.condition = nil
+    end
+    merge_values(result, inherited)
+    for field, origin in pairs(parent._origins or {}) do
+        if not PRIVATE[field] and inherited[field] ~= nil then
+            result._origins[field] = origin
+        end
+        local top = field:match("^([^%.]+)%.")
+        if top and inherited[top] ~= nil then
+            result._origins[field] = origin
+        end
+    end
+end
+
+local function resolve_one(document, name, map, cache, stack)
     if cache[name] then
         return cache[name]
-    end
-
-    local preset = map[name]
-    if not preset then
-        return nil
     end
     if stack[name] then
         return nil, ("preset inheritance cycle at %q"):format(name)
     end
-    stack[name] = true
-
-    local resolved = {}
-    local inherits = preset.inherits
-    if inherits == nil then
-        inherits = {}
-    elseif type(inherits) == "string" then
-        inherits = { inherits }
-    elseif type(inherits) ~= "table" or (not vim.islist(inherits) and next(inherits) ~= nil) then
-        stack[name] = nil
-        return nil, ("preset %q has an invalid `inherits` value"):format(name)
+    local preset = map[name]
+    if preset == nil then
+        return nil, "Unknown inherited preset: " .. name
     end
-
-    for _, parent in ipairs(inherits) do
+    if preset == false then
+        return nil, "Duplicate preset: " .. name
+    end
+    stack[name] = true
+    local inherits = preset.inherits or {}
+    if type(inherits) == "string" then
+        inherits = { inherits }
+    end
+    if type(inherits) ~= "table" or (next(inherits) and not vim.islist(inherits)) then
+        return nil, "Invalid inherits for " .. name
+    end
+    local result = { _origins = {} }
+    -- Earlier parents win, so merge the parents in reverse order.
+    for index = #inherits, 1, -1 do
+        local parent = inherits[index]
         if type(parent) ~= "string" then
-            stack[name] = nil
-            return nil, ("preset %q has a non-string `inherits` entry"):format(name)
+            return nil, "Invalid inherited preset name"
         end
-        local parent_resolved, err = resolve_one(parent, map, cache, stack)
-        if err then
-            stack[name] = nil
+        local raw = map[parent]
+        if
+            raw
+            and raw._file_path
+            and preset._file_path
+            and not M.reachable(document, preset._file_path, raw._file_path)
+        then
+            return nil, ("%s cannot inherit %s from an unreachable file"):format(name, parent)
+        end
+        local inherited, err = resolve_one(document, parent, map, cache, stack)
+        if not inherited then
             return nil, err
         end
-        if parent_resolved then
-            resolved = merge(resolved, parent_resolved)
+        merge_parent(result, inherited)
+    end
+    merge_values(result, preset)
+    local origin = { file = preset._file_path, dir = preset._file_dir, version = preset._version, preset = name }
+    for key, value in pairs(preset) do
+        if key:sub(1, 1) ~= "_" then
+            result._origins[key] = origin
+            if DICT_FIELDS[key] and type(value) == "table" then
+                for member in pairs(value) do
+                    result._origins[key .. "." .. member] = origin
+                end
+            end
         end
     end
-
-    resolved = merge(resolved, preset)
+    result._file_dir, result._file_path, result._version, result._index =
+        preset._file_dir, preset._file_path, preset._version, preset._index
     stack[name] = nil
-    cache[name] = resolved
-
-    return resolved
+    cache[name] = result
+    return result
 end
 
---- Resolves a preset with all of its `inherits` applied.
----@param presets OrchCMakePresets
----@param kind string
----@param name string
----@return table?
----@return string? error
-function M.resolve(presets, kind, name)
+function M.resolve(document, kind, name)
     local map = {}
-    for _, preset in ipairs(presets[kind] or {}) do
+    for _, preset in ipairs(document[kind] or {}) do
         if preset.name then
-            map[preset.name] = preset
+            if map[preset.name] ~= nil then
+                map[preset.name] = false
+            else
+                map[preset.name] = preset
+            end
         end
     end
-
-    if not map[name] then
-        return nil
+    if map[name] == nil then
+        return nil, "Unknown " .. kind .. " preset: " .. tostring(name)
     end
+    return resolve_one(document, name, map, {}, {})
+end
 
-    return resolve_one(name, map, {}, {})
+--- Before version 12 fileDir belongs to the selected preset; in version 12+
+--- it belongs to the file defining the field containing the macro.
+function M.file_dir(preset, field)
+    local origin = preset and preset._origins and preset._origins[field]
+    if origin and origin.version and origin.version >= 12 then
+        return origin.dir
+    end
+    return preset and preset._file_dir
+end
+
+function M.environment(preset, source, parent_env)
+    local environment = preset and type(preset.environment) == "table" and preset.environment or {}
+    local values, visiting, err = {}, {}, nil
+    local function resolve(key)
+        if values[key] ~= nil then
+            return values[key]
+        end
+        if visiting[key] then
+            err = "Preset environment cycle at " .. key
+            return ""
+        end
+        local value = environment[key]
+        if value == nil then
+            return parent_env[key]
+        end
+        if value == vim.NIL then
+            values[key] = ""
+            return ""
+        end
+        visiting[key] = true
+        local expanded = expand(tostring(value), {
+            source_dir = source,
+            source_parent_dir = source and vim.fs.dirname(source),
+            source_dir_name = source and vim.fs.basename(source),
+            file_dir = M.file_dir(preset, "environment." .. key) or source,
+            preset_name = preset.name,
+            env = setmetatable({}, {
+                __index = function(_, name)
+                    return resolve(name)
+                end,
+            }),
+            penv = parent_env,
+        })
+        visiting[key] = nil
+        values[key] = expanded
+        return expanded
+    end
+    for key in pairs(environment) do
+        resolve(key)
+    end
+    return values, err
+end
+
+--- Validate references across all kinds, including hidden templates. Actual
+--- CMake parsing remains the final authority for version-specific fields.
+function M.validate(document)
+    local errors = vim.deepcopy(document.errors or {})
+    local function add(preset, message)
+        errors[#errors + 1] = { file = preset._file_path, message = message }
+    end
+    local function reference(preset, kind, name)
+        if type(name) ~= "string" or name == "" then
+            add(preset, "Missing " .. kind .. " preset reference in " .. preset.name)
+            return nil
+        end
+        local target, err = M.resolve(document, kind, name)
+        if not target then
+            add(preset, err)
+            return nil
+        end
+        if
+            preset._file_path
+            and target._file_path
+            and not M.reachable(document, preset._file_path, target._file_path)
+        then
+            add(preset, "Unreachable " .. kind .. " preset " .. name)
+            return nil
+        end
+        if target.hidden then
+            add(preset, "Cannot execute hidden preset " .. name)
+            return nil
+        end
+        return target
+    end
+    for _, kind in ipairs(M.kinds) do
+        for _, preset in ipairs(document[kind]) do
+            local resolved, err = M.resolve(document, kind, preset.name)
+            if not resolved then
+                add(preset, err)
+            elseif not preset.hidden then
+                if kind == "build" or kind == "test" or kind == "package" then
+                    reference(preset, "configure", resolved.configurePreset)
+                elseif kind == "workflow" then
+                    local steps = resolved.steps
+                    if type(steps) ~= "table" or #steps == 0 then
+                        add(preset, "Workflow requires steps")
+                    else
+                        local configure
+                        for index, step in ipairs(steps) do
+                            if
+                                type(step) ~= "table"
+                                or (index == 1 and step.type ~= "configure")
+                                or (index > 1 and not vim.tbl_contains({ "build", "test", "package" }, step.type))
+                            then
+                                add(preset, "Invalid workflow step " .. index)
+                            else
+                                local target = reference(preset, step.type, step.name)
+                                if target then
+                                    if index == 1 then
+                                        configure = target.name
+                                    elseif target.configurePreset ~= configure then
+                                        add(preset, "Workflow step uses a different configure preset")
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                local _, env_error = M.environment(resolved, document.root, vim.fn.environ())
+                if env_error then
+                    add(preset, env_error)
+                end
+            end
+        end
+    end
+    return errors
 end
 
 -- ============================================================================
@@ -530,9 +803,7 @@ function M.has_compilers(resolved)
     end
 
     local cache = resolved.cacheVariables or {}
-    return cache.CMAKE_C_COMPILER ~= nil
-        or cache.CMAKE_CXX_COMPILER ~= nil
-        or cache.CMAKE_TOOLCHAIN_FILE ~= nil
+    return cache.CMAKE_C_COMPILER ~= nil or cache.CMAKE_CXX_COMPILER ~= nil or cache.CMAKE_TOOLCHAIN_FILE ~= nil
 end
 
 local MSVC_TARGET = "x86_64-pc-windows-msvc"
