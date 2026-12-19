@@ -356,7 +356,7 @@ versions for that profile and output folder.
 
 Both backends follow the active CMake profile's source directory when it is
 set. The workspace uses NUI when available and native Neovim floats otherwise.
-[Layout sketch](docs/dependency-workspace.md)
+[Layout sketch](docs/dependency-workspace.md) · [Shared UI API](docs/ui-workspace.md)
 
 ### Run configurations — `run_configurations.json`
 

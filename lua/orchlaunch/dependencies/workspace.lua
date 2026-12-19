@@ -24,47 +24,46 @@ local function package_state(row)
 end
 
 local function geometry(focus, expanded)
-    local columns = vim.o.columns
-    local tabline = (vim.o.showtabline == 2 or (vim.o.showtabline == 1 and #api.nvim_list_tabpages() > 1)) and 1 or 0
-    local margin = 0
-    local statusline = vim.o.laststatus == 0 and 0 or 1
-    local width = math.max(1, columns - 2 * margin)
-    local height = math.max(7, vim.o.lines - tabline - math.max(1, vim.o.cmdheight) - statusline)
-    local layout = {}
-    local function put(name, row, col, w, h)
-        layout[name] = { row = row + tabline, col = col + margin, width = w, height = h }
-    end
+    local layout = require("orchlaunch.ui.layout")
+    local viewport = layout.viewport()
+    viewport.height = math.max(7, viewport.height)
+    local width, height = viewport.width, viewport.height
     local header = height >= 19 and 3 or 2
     local footer = height >= 19 and (width < 95 and 4 or 3) or 2
-    put("banner", 0, 0, width, header)
-    put("status", height - footer, 0, width, footer)
-    local body = height - header - footer
+    local vertical = layout.split(viewport, "vertical", { header, { weight = 1 }, footer })
+    local boxes = { banner = vertical[1], status = vertical[3] }
+    local body = vertical[2]
+    if not body then return boxes end
     if width >= 91 then
         local rail = math.floor(width * 0.18)
         local list = math.floor((width - rail) * 0.54)
-        put("nav", header, 0, rail, body)
         if expanded then
-            put("details", header, rail, width - rail, body)
+            local columns = layout.split(body, "horizontal", { rail, { weight = 1 } })
+            boxes.nav, boxes.details = columns[1], columns[2]
         else
-            put("search", header, rail, list, 1)
-            put("list", header + 1, rail, list, body - 1)
-            put("details", header, rail + list, width - rail - list, body)
+            local columns = layout.split(body, "horizontal", { rail, list, { weight = 1 } })
+            boxes.nav, boxes.details = columns[1], columns[3]
+            local center = layout.split(columns[2], "vertical", { 1, { weight = 1 } })
+            boxes.search, boxes.list = center[1], center[2]
         end
     else
-        put("nav", header, 0, width, 1)
-        if not expanded then put("search", header + 1, 0, width, 1) end
-        body = body - 2
+        local sections = layout.split(body, "vertical", { 1, { weight = 1 } })
+        boxes.nav = sections[1]
         if expanded then
-            put("details", header + 1, 0, width, body + 1)
-        elseif body >= 14 then
-            local list = math.floor(body * 0.52)
-            put("list", header + 2, 0, width, list)
-            put("details", header + 2 + list, 0, width, body - list)
+            boxes.details = sections[2]
         else
-            put(focus == "details" and "details" or "list", header + 2, 0, width, body)
+            local center = layout.split(sections[2], "vertical", { 1, { weight = 1 } })
+            boxes.search = center[1]
+            local content = center[2]
+            if content and content.height >= 14 then
+                local panels = layout.split(content, "vertical", { math.floor(content.height * 0.52), { weight = 1 } })
+                boxes.list, boxes.details = panels[1], panels[2]
+            else
+                boxes[focus == "details" and "details" or "list"] = content
+            end
         end
     end
-    return layout
+    return boxes
 end
 
 local function section_index(section)
@@ -109,16 +108,30 @@ local function graph_rows(model, row, width, add)
 end
 
 function M.open(model, on_close)
-    local original_win = api.nvim_get_current_win()
-    local group = api.nvim_create_augroup("OrchDependencyWorkspace" .. tostring(vim.uv.hrtime()), { clear = true })
-    local panes = {
-        banner = widget.create("Frame", false),
-        nav = widget.create("Rail", true),
-        search = widget.create("Search", true, true),
-        list = widget.create("Surface", true),
-        details = widget.create("Details", true),
-        status = widget.create("Bar", false),
-    }
+    local close, redraw, begin_search, end_search, focus
+    local searching, closed = false, false
+    local owner
+    owner = require("orchlaunch.ui.workspace").new({
+        panes = {
+            banner = { "Frame", false }, nav = { "Rail", true },
+            search = { "Search", true, true }, list = { "Surface", true },
+            details = { "Details", true }, status = { "Bar", false },
+        },
+        create = function(options) return widget.create(unpack(options)) end,
+        can_leave = function() return not model.job and #model.changes == 0 end,
+        on_blur = function() close(false) end,
+        on_window_closed = function() close(false) end,
+        on_focus = function(name)
+            if name == "search" and not searching then
+                if model.section == "dependencies" or model.section == "catalogue" then begin_search()
+                else owner:focus(model.focus) end
+            elseif name ~= "search" and name ~= "banner" and name ~= "status" then
+                if searching then end_search(false); focus(name)
+                elseif model.focus ~= name then model.focus = name; redraw() end
+            end
+        end,
+    })
+    local panes, group = owner.panes, owner.group
     api.nvim_buf_set_lines(panes.search.buf, 0, -1, false, { "" })
     vim.bo[panes.search.buf].modifiable = false
     local search_ns = api.nvim_create_namespace("orchlaunch-dependency-search")
@@ -127,7 +140,6 @@ function M.open(model, on_close)
     local nav_selection, detail_selection = 1, 0
     local detail_mode, version_mode = nil, "minimum"
     local query_before_search, close_path_input
-    local searching, closed, resizing = false, false, false
     local expanded_layout = false
     local detail_rows, detail_actions = {}, {}
     local current_key
@@ -149,14 +161,12 @@ function M.open(model, on_close)
         return rows[model.selection]
     end
 
-    local function close()
+    close = function(restore)
         if closed then return end
         closed = true
         if close_path_input then close_path_input() end
         if searching then vim.cmd.stopinsert() end
-        api.nvim_del_augroup_by_id(group)
-        for _, pane in pairs(panes) do pane:close() end
-        if api.nvim_win_is_valid(original_win) then api.nvim_set_current_win(original_win) end
+        owner:close(restore)
         on_close()
     end
 
@@ -170,32 +180,26 @@ function M.open(model, on_close)
         if model.job then
             model.error = "A package manager command is running. Cancel it with X."
         elseif #model.changes > 0 then
-            vim.ui.select({ "Keep editing", "Discard changes and close" }, { prompt = "Unapplied manifest changes" },
+            owner:select({ "Keep editing", "Discard changes and close" }, { prompt = "Unapplied manifest changes" },
                 function(choice) if choice == "Discard changes and close" then close() end end)
         else
             close()
         end
     end
 
-    local redraw
     local function is_expanded()
         return model.focus == "details" and (detail_mode == "review" or detail_mode == "log")
     end
 
     local function place()
-        resizing = true
         expanded_layout = is_expanded()
-        local boxes = geometry(model.focus, expanded_layout)
-        for name, pane in pairs(panes) do
-            pane:place(boxes[name])
-        end
-        resizing = false
+        owner:place(geometry(model.focus, expanded_layout))
     end
 
-    local function focus(name)
+    focus = function(name)
         model.focus = name
         if not panes[name].win or expanded_layout ~= is_expanded() then place() end
-        if panes[name].win then api.nvim_set_current_win(panes[name].win) end
+        owner:focus(name)
         redraw()
     end
 
@@ -222,7 +226,7 @@ function M.open(model, on_close)
     end
 
     local function input(label, default, callback)
-        vim.ui.input({ prompt = label .. " ", default = default }, function(value)
+        owner:input({ prompt = label .. " ", default = default }, function(value)
             if value and not closed then callback(vim.trim(value)) end
         end)
     end
@@ -236,6 +240,7 @@ function M.open(model, on_close)
                 redraw()
                 return
             end
+            local release = owner:hold_focus()
             close_path_input = require("orchlaunch.dependencies.path_input").open(item, function(value)
                 if closed then return false, "The dependency workspace is closed" end
                 local ok, result = item.input(value)
@@ -249,9 +254,12 @@ function M.open(model, on_close)
                 model.expanded = {}
                 redraw()
                 return true
+            end, function(restore)
+                close_path_input = nil
+                release(restore)
             end)
         elseif item.choices then
-            vim.ui.select(item.choices, {
+            owner:select(item.choices, {
                 prompt = item.label, format_item = function(choice) return choice.label end,
             }, function(choice)
                 if choice and not closed then
@@ -502,7 +510,7 @@ function M.open(model, on_close)
             for _, option in ipairs(details.options or {}) do
                 if option.choices then
                     add(option.label .. "  " .. (option.value or "Default"), "Available", function()
-                        vim.ui.select(option.choices, { prompt = option.label, format_item = function(choice) return choice.label end },
+                        owner:select(option.choices, { prompt = option.label, format_item = function(choice) return choice.label end },
                             function(choice) if choice and not closed then update({ option.select(choice.value) }) end end)
                     end)
                 elseif option.change then toggle(option)
@@ -756,7 +764,7 @@ function M.open(model, on_close)
         if closed then return end
         if expanded_layout ~= is_expanded() then
             place()
-            if panes[model.focus].win then api.nvim_set_current_win(panes[model.focus].win) end
+            owner:focus(model.focus)
         end
         local rows = items()
         local row = selected()
@@ -848,18 +856,18 @@ function M.open(model, on_close)
         end
     end
 
-    local function begin_search()
+    begin_search = function()
         if not packages() then return end
         if expanded_layout then focus("list") end
         query_before_search = model.query
         searching = true
         vim.bo[panes.search.buf].modifiable = true
-        api.nvim_set_current_win(panes.search.win)
+        owner:focus("search")
         redraw()
         vim.cmd.startinsert({ bang = true })
     end
 
-    local function end_search(cancel)
+    end_search = function(cancel)
         if not searching then return end
         vim.cmd.stopinsert()
         searching = false
@@ -882,35 +890,30 @@ function M.open(model, on_close)
         end
     end
 
-    local function map(buf, mode, key, callback)
-        vim.keymap.set(mode, key, callback, { buffer = buf, silent = true, nowait = true })
-    end
-
     for _, panel in ipairs(focus_order) do
-        local buf = panes[panel].buf
-        for index = 1, #tabs do map(buf, "n", tostring(index), function() switch(index) end) end
+        for index = 1, #tabs do owner:map(panel, "n", tostring(index), function() switch(index) end) end
         for _, motion in ipairs({ { "j", 1 }, { "<Down>", 1 }, { "k", -1 }, { "<Up>", -1 },
             { "<PageDown>", 10 }, { "<PageUp>", -10 } }) do
-            map(buf, "n", motion[1], function() move(motion[2], panel) end)
+            owner:map(panel, "n", motion[1], function() move(motion[2], panel) end)
         end
-        map(buf, "n", "<Tab>", function() cycle(1) end)
-        map(buf, "n", "<S-Tab>", function() cycle(-1) end)
-        map(buf, "n", "<CR>", function() enter(panel) end)
-        map(buf, "n", "/", begin_search)
-        map(buf, "n", "<Esc>", escape)
-        map(buf, "n", "q", function() ask_close(); redraw() end)
-        map(buf, "n", "?", function() show("help") end)
-        map(buf, "n", "p", function() show("review") end)
-        map(buf, "n", "L", function() show("log") end)
-        map(buf, "n", "x", function()
+        owner:map(panel, "n", "<Tab>", function() cycle(1) end)
+        owner:map(panel, "n", "<S-Tab>", function() cycle(-1) end)
+        owner:map(panel, "n", "<CR>", function() enter(panel) end)
+        owner:map(panel, "n", "/", begin_search)
+        owner:map(panel, "n", "<Esc>", escape)
+        owner:map(panel, "n", "q", function() ask_close(); redraw() end)
+        owner:map(panel, "n", "?", function() show("help") end)
+        owner:map(panel, "n", "p", function() show("review") end)
+        owner:map(panel, "n", "L", function() show("log") end)
+        owner:map(panel, "n", "x", function()
             if #model.changes > 0 and not model.job then
                 model:discard()
                 detail_mode = nil
                 redraw()
             end
         end)
-        map(buf, "n", "X", function() if model.job then pcall(model.job.kill, model.job, 15) end end)
-        map(buf, "n", "w", function()
+        owner:map(panel, "n", "X", function() if model.job then pcall(model.job.kill, model.job, 15) end end)
+        owner:map(panel, "n", "w", function()
             if #model.changes > 0 and detail_mode ~= "review" then
                 show("review")
             else
@@ -918,49 +921,49 @@ function M.open(model, on_close)
                 redraw()
             end
         end)
-        map(buf, "n", "i", function() run("install") end)
-        map(buf, "n", "g", function() run("graph") end)
-        map(buf, "n", "r", function()
+        owner:map(panel, "n", "i", function() run("install") end)
+        owner:map(panel, "n", "g", function() run("graph") end)
+        owner:map(panel, "n", "r", function()
             if not model.job then
                 backend:refresh_installed()
                 model:load(true, redraw)
                 redraw()
             end
         end)
-        map(buf, "n", "m", function()
+        owner:map(panel, "n", "m", function()
             if packages() and model.draft then
                 input(backend.add_prompt or "Package name", model.query, function(value)
                     if value ~= "" then update({ { kind = "add", name = value } }) end
                 end)
             end
         end)
-        map(buf, "n", "<Space>", function()
+        owner:map(panel, "n", "<Space>", function()
             local row = packages() and selected()
             if panel == "list" and row and not row.removed then
                 model.marks[row.key] = not model.marks[row.key] or nil
                 redraw()
             end
         end)
-        map(buf, "n", "a", function() stage_selection("add") end)
-        map(buf, "n", "d", function() stage_selection("remove") end)
-        map(buf, "n", "f", function()
+        owner:map(panel, "n", "a", function() stage_selection("add") end)
+        owner:map(panel, "n", "d", function() stage_selection("remove") end)
+        owner:map(panel, "n", "f", function()
             local row = packages() and selected()
             if row and row.direct and not row.removed then show("features") end
         end)
-        map(buf, "n", "v", function() if packages() then version_picker(selected()) end end)
-        map(buf, "n", "u", function()
+        owner:map(panel, "n", "v", function() if packages() then version_picker(selected()) end end)
+        owner:map(panel, "n", "u", function()
             local row = packages() and selected()
             if row and row.upgrade then update({ row.upgrade }) end
         end)
-        map(buf, "n", "U", upgrade_all)
+        owner:map(panel, "n", "U", upgrade_all)
     end
 
     local search = panes.search.buf
-    map(search, { "i", "n" }, "<CR>", function() end_search(false) end)
-    map(search, { "i", "n" }, "<Esc>", function() end_search(true) end)
-    map(search, { "i", "n" }, "<Tab>", function() end_search(false) end)
-    map(search, "i", "<Down>", function() end_search(false); move(1, "list") end)
-    map(search, "i", "<Up>", function() end_search(false); move(-1, "list") end)
+    owner:map("search", { "i", "n" }, "<CR>", function() end_search(false) end)
+    owner:map("search", { "i", "n" }, "<Esc>", function() end_search(true) end)
+    owner:map("search", { "i", "n" }, "<Tab>", function() end_search(false) end)
+    owner:map("search", "i", "<Down>", function() end_search(false); move(1, "list") end)
+    owner:map("search", "i", "<Up>", function() end_search(false); move(-1, "list") end)
     api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
         group = group, buffer = search,
         callback = function()
@@ -974,27 +977,18 @@ function M.open(model, on_close)
     })
     api.nvim_create_autocmd("VimResized", { group = group, callback = function()
         place()
-        if not searching and panes[model.focus].win then api.nvim_set_current_win(panes[model.focus].win) end
+        owner:focus(searching and "search" or model.focus)
         redraw()
     end })
     api.nvim_create_autocmd("ColorScheme", { group = group, callback = function()
         theme.apply()
         redraw()
     end })
-    api.nvim_create_autocmd("WinClosed", { group = group, callback = function(event)
-        if resizing then return end
-        local id = tonumber(event.match)
-        for _, pane in pairs(panes) do
-            if pane.win == id then
-                vim.schedule(function() if not closed and pane.win == id then close() end end)
-                return
-            end
-        end
-    end })
     backend.changed = redraw
     theme.apply()
     place()
     focus("list")
+    owner:start("list")
     model:load(false, redraw)
     return {
         close = close,

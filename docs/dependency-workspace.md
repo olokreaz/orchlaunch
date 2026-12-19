@@ -1,5 +1,8 @@
 # Dependency workspace · layout sketch
 
+The shared [UI workspace and surface API](ui-workspace.md) owns the floating
+windows, rendering primitives, focus guard and child dialogs.
+
 The workspace uses the editor area, leaving room for Neovim's command line.
 This sketch uses ASCII names for the icons shown in the live interface.
 

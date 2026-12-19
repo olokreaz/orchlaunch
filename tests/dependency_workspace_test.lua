@@ -89,8 +89,29 @@ h.write(manifest, '{"dependencies":["utility"]}')
 h.check("an external edit blocks a stale apply", not model:apply())
 h.eq("the manifest on disk is preserved", vim.json.decode(h.read(manifest)).dependencies[1], "utility")
 
+local editor = vim.api.nvim_get_current_win()
 vim.cmd.OrchLaunchVcpkg()
 h.check("the command opens multiple dedicated panels", #vim.api.nvim_list_wins() > 4)
+vim.o.columns = 120
+vim.o.lines = 35
+vim.api.nvim_exec_autocmds("VimResized", {})
+h.check("wide resize keeps the workspace focused", vim.api.nvim_get_current_win() ~= editor)
+vim.o.columns = 65
+vim.o.lines = 22
+vim.api.nvim_exec_autocmds("VimResized", {})
+h.check("narrow resize keeps the workspace focused", vim.api.nvim_get_current_win() ~= editor)
+vim.api.nvim_set_current_win(editor)
+h.check("a clean dependency workspace closes on leaving", vim.wait(200, function() return #vim.api.nvim_list_wins() == 1 end))
+h.eq("focus remains in the editor", vim.api.nvim_get_current_win(), editor)
+local closed = false
+require("orchlaunch.dependencies.workspace").open(model, function() closed = true end)
+vim.api.nvim_set_current_win(editor)
+h.check("staged work keeps the dependency workspace focused", vim.wait(200, function() return vim.api.nvim_get_current_win() ~= editor end))
+h.check("staged changes are retained", not closed and #model.changes > 0)
+model:discard()
+vim.api.nvim_set_current_win(editor)
+h.check("discarding permits focus-driven close", vim.wait(200, function() return closed end))
+vim.cmd.OrchLaunchVcpkg()
 options.setup({ vcpkg = false })
 commands.register()
 h.eq("disabling removes the command", vim.fn.exists(":OrchLaunchVcpkg"), 0)
