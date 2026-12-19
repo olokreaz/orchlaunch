@@ -126,20 +126,30 @@ function M.open(model, on_close)
                 if model.section == "dependencies" or model.section == "catalogue" then begin_search()
                 else owner:focus(model.focus) end
             elseif name ~= "search" and name ~= "banner" and name ~= "status" then
-                if searching then end_search(false); focus(name)
+                if searching then end_search(); focus(name)
                 elseif model.focus ~= name then model.focus = name; redraw() end
             end
         end,
     })
     local panes, group = owner.panes, owner.group
-    api.nvim_buf_set_lines(panes.search.buf, 0, -1, false, { "" })
-    vim.bo[panes.search.buf].modifiable = false
+    local search = panes.search.buf
+    -- This is a live filter, not a completion input. Blink honors the
+    -- buffer-local flag; disable Neovim's own completion sources as well.
+    vim.b[search].completion = false
+    vim.bo[search].complete = ""
+    vim.bo[search].completefunc = ""
+    vim.bo[search].omnifunc = ""
+    if vim.fn.exists("+autocomplete") == 1 then
+        vim.bo[search].autocomplete = false
+    end
+    api.nvim_buf_set_lines(search, 0, -1, false, { "" })
+    vim.bo[search].modifiable = false
     local search_ns = api.nvim_create_namespace("orchlaunch-dependency-search")
     local backend = model.backend
     local focus_order = { "nav", "list", "details" }
     local nav_selection, detail_selection = 1, 0
     local detail_mode, version_mode = nil, "minimum"
-    local query_before_search, close_path_input
+    local close_path_input
     local expanded_layout = false
     local detail_rows, detail_actions = {}, {}
     local current_key
@@ -909,7 +919,6 @@ function M.open(model, on_close)
     begin_search = function()
         if not packages() then return end
         if expanded_layout then focus("list") end
-        query_before_search = model.query
         searching = true
         vim.bo[panes.search.buf].modifiable = true
         owner:focus("search")
@@ -917,14 +926,25 @@ function M.open(model, on_close)
         vim.cmd.startinsert({ bang = true })
     end
 
-    end_search = function(cancel)
+    local function update_query()
+        local query = table.concat(api.nvim_buf_get_lines(search, 0, -1, false), " ")
+        if query ~= model.query then
+            model.query = query
+            model.selection, detail_selection = 1, 1
+            detail_mode = nil
+        end
+    end
+
+    end_search = function()
         if not searching then return end
-        vim.cmd.stopinsert()
+        -- Read the text directly: TextChangedI may not have been delivered
+        -- yet when the user types the final character and immediately exits.
+        update_query()
         searching = false
-        if cancel then model.query = query_before_search end
-        vim.bo[panes.search.buf].modifiable = true
-        api.nvim_buf_set_lines(panes.search.buf, 0, -1, false, { model.query })
-        vim.bo[panes.search.buf].modifiable = false
+        vim.cmd.stopinsert()
+        vim.bo[search].modifiable = true
+        api.nvim_buf_set_lines(search, 0, -1, false, { model.query })
+        vim.bo[search].modifiable = false
         focus("list")
     end
 
@@ -1008,12 +1028,11 @@ function M.open(model, on_close)
         owner:map(panel, "n", "U", upgrade_all)
     end
 
-    local search = panes.search.buf
-    owner:map("search", { "i", "n" }, "<CR>", function() end_search(false) end)
-    owner:map("search", { "i", "n" }, "<Esc>", function() end_search(true) end)
-    owner:map("search", { "i", "n" }, "<Tab>", function() end_search(false) end)
-    owner:map("search", "i", "<Down>", function() end_search(false); move(1, "list") end)
-    owner:map("search", "i", "<Up>", function() end_search(false); move(-1, "list") end)
+    owner:map("search", { "i", "n" }, "<CR>", end_search)
+    owner:map("search", { "i", "n" }, "<Esc>", end_search)
+    owner:map("search", { "i", "n" }, "<Tab>", end_search)
+    owner:map("search", "i", "<Down>", function() end_search(); move(1, "list") end)
+    owner:map("search", "i", "<Up>", function() end_search(); move(-1, "list") end)
     api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
         group = group, buffer = search,
         callback = function()
