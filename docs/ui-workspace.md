@@ -72,3 +72,15 @@ The Conan/vcpkg workspace uses the shared modules with its dependency theme.
 Tab navigation and search remain inside the workspace. Leaving the workspace
 closes it when there is no staged work or running package-manager command;
 otherwise it restores focus to keep the draft or operation available.
+
+## Input fields and completion
+
+`view:input_field(options, callback)` opens the shared input surface and
+restores workspace focus on dismissal. `kind` accepts `directory`, `file`,
+`path`, `boolean`, `number`, `json` or a text field with `choices`. The callback
+receives the raw text and resolved value. Returning `false, message` keeps the
+field open. Path options include `context`, `base`, `dialect` (`orch` or
+`cmake`) and `completion = { enabled = true, auto = false, providers =
+{ "macros", "paths" }, variables = { sdk_dir = "sourceDir" } }`. The default
+native menu works by Tab or Ctrl-Space. Set `completion.backend = "blink"`
+when the OrchLaunch provider is configured in blink.cmp.

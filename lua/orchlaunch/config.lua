@@ -408,43 +408,6 @@ end
 ---@param ctx OrchResolveContext
 ---@return string
 function M.expand(value, ctx)
-    local function value_of(field)
-        if type(field) == "function" then
-            return field() or ""
-        end
-        return field or ""
-    end
-
-    local function resolve(name, env)
-        if name == "workspace" then return ctx.workspace or "" end
-        if name == "orch" then return ctx.orch_dir or "" end
-        if name == "globalOrch" then return require("orchlaunch.global").directory() end
-        if name == "projectName" then
-            return vim.fs.basename(ctx.workspace or "")
-        end
-        if name == "buildDir" then return value_of(ctx.build_dir) end
-        if name == "sourceDir" then return value_of(ctx.source_dir) end
-        if name == "buildType" then return value_of(ctx.build_type) end
-        if name == "toolchain" then return value_of(ctx.toolchain) end
-        if name == "target" then return ctx.target or "" end
-        if name == "targetPath" then return value_of(ctx.target_path) end
-        if name == "targetName" then return ctx.target_name or "" end
-        if name == "targetDir" then
-            local path = value_of(ctx.target_path)
-            return path ~= "" and vim.fs.dirname(path) or ""
-        end
-        if name == "sourceParentDir" then
-            local src = value_of(ctx.source_dir)
-            return src ~= "" and vim.fs.dirname(src) or ""
-        end
-        if name == "projectDir" then return ctx.workspace or "" end
-        if name == "userHome" then return vim.env.HOME or "" end
-        if name == "tempDir" or name == "tmp" then return vim.uv.os_tmpdir() or "" end
-        if name == "osName" then return vim.uv.os_uname().sysname end
-        if env then return os.getenv(env) or "" end
-        return nil
-    end
-
     -- One pass over the original text: substituted values are never expanded
     -- again, so a variable whose value contains `${...}` stays literal.
     return (value:gsub("%${([^}]+)}", function(expr)
@@ -470,7 +433,9 @@ function M.expand(value, ctx)
         end
 
         if expr:match("^[%w_]+$") then
-            return resolve(expr) or ("${" .. expr .. "}")
+            local resolved, known = require("orchlaunch.macros").resolve(expr, ctx)
+            if known then return resolved or "" end
+            return "${" .. expr .. "}"
         end
         return "${" .. expr .. "}"
     end))

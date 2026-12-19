@@ -166,6 +166,16 @@ function M.new(opts)
         self:dialog(vim.ui.select, { items, options }, callback)
     end
 
+    function self:input_field(options, callback)
+        local release = self:hold_focus()
+        local ok, close = pcall(require("orchlaunch.ui.input").open, options, callback, release)
+        if not ok then
+            release()
+            error(close, 0)
+        end
+        return close
+    end
+
     function self:start(name)
         self:focus(name)
         self.started = true

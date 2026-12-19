@@ -24,6 +24,8 @@ end
 
 --- Only inside `.orch` JSON files.
 function source:enabled()
+    local field = require("orchlaunch.ui.input").field(vim.api.nvim_get_current_buf())
+    if field then return field.backend == "blink" end
     local name = vim.api.nvim_buf_get_name(0)
     return (name:find("/%.orch/") ~= nil or require("orchlaunch.global").is_file(name)) and name:match("%.json$") ~= nil
 end
@@ -34,6 +36,16 @@ end
 
 function source:get_completions(ctx, callback)
     local before = ctx.line:sub(1, ctx.cursor[2])
+    local field = require("orchlaunch.ui.input").field(ctx.bufnr)
+    if field then
+        local items = {}
+        for _, item in ipairs(field.complete(before)) do
+            items[#items + 1] = { label = item.word, detail = item.menu, insertText = item.word,
+                textEdit = { range = { start = { line = ctx.cursor[1] - 1, character = 0 }, ["end"] = { line = ctx.cursor[1] - 1, character = ctx.cursor[2] } }, newText = item.word } }
+        end
+        callback({ items = items, is_incomplete_backward = true, is_incomplete_forward = true })
+        return function() end
+    end
     local prefix = completion.prefix_at(before)
     if not prefix then
         callback({ items = {}, is_incomplete_backward = false, is_incomplete_forward = false })

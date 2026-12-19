@@ -33,25 +33,7 @@ function M.highlights()
 end
 
 --- Macros documented in config.expand, with a short description each.
-M.MACROS = {
-    { label = "workspace", detail = "project root" },
-    { label = "orch", detail = "the .orch directory" },
-    { label = "globalOrch", detail = "global OrchLaunch settings directory" },
-    { label = "buildDir", detail = "CMake binary directory" },
-    { label = "sourceDir", detail = "CMake source directory" },
-    { label = "buildType", detail = "active build type (Debug, Release, ...)" },
-    { label = "toolchain", detail = "active toolchain name" },
-    { label = "target", detail = "this configuration's CMake target" },
-    { label = "targetPath", detail = "built artifact of that target" },
-    { label = "projectName", detail = "basename of the workspace" },
-    { label = "targetName", detail = "CMake target name (libraries too)" },
-    { label = "targetDir", detail = "directory of the built artifact" },
-    { label = "sourceParentDir", detail = "parent of the CMake source directory" },
-    { label = "projectDir", detail = "alias of workspace (CLion $PROJECT_DIR$)" },
-    { label = "userHome", detail = "home directory of the user" },
-    { label = "tempDir", detail = "system temporary directory" },
-    { label = "osName", detail = "operating system name (Linux, Darwin, ...)" },
-}
+M.MACROS = require("orchlaunch.macros").definitions
 
 --- Text the cursor is inside of when the completion starts: the `${...}` opener
 --- before the cursor, or nil. Returns the typed prefix after `${`.
@@ -128,6 +110,9 @@ function M.items(prefix, bufnr)
 
     for _, m in ipairs(M.MACROS) do
         out[#out + 1] = { label = m.label, insert = m.label .. "}", detail = m.detail, kind = K.macro }
+    end
+    for name, alias in pairs(require("orchlaunch.macros").aliases()) do
+        out[#out + 1] = { label = name, insert = name .. "}", detail = "alias of " .. alias, kind = K.macro }
     end
     out[#out + 1] = { label = "var:", insert = "var:", detail = "value from the step's vars", kind = K.keyword }
     out[#out + 1] = { label = "env:", insert = "env:", detail = "environment variable", kind = K.keyword }
