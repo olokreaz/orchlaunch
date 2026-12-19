@@ -311,18 +311,6 @@ fields are ignored (`cmake --preset`, `cmake --build --preset`, `ctest
 The **Test preset** field is available for manual profiles and drives
 `:OrchLaunchTest`.
 
-Open `:OrchLaunchBuildProfiles` (Build Profiles in the OrchLaunch menu) for a
-matrix grouped by toolchain, architecture and generator. Select a source with
-`s`, filter with `/`, move between configurations with `h/j/k/l`, activate
-with Enter, and configure/build/test with `c`, `b`, or `t`. The status indicates
-whether the directory is new, ready, stale, incompatible, or busy. Enter on
-an empty cell opens a creation preview. `m` generates a batch of toolchain ×
-configuration profiles; change the inputs, select rows with Space, edit names
-and paths with `e`, then apply with `w`. `y` clones a profile, `d` removes its
-record, and `i` imports presets for the selected source. Existing build outputs
-are reused when switching to a compatible profile. The JSON editor remains
-available through `e` on a populated cell.
-
 Use `:OrchLaunchNew cmake_profile` to create a profile and choose its
 `CMakeLists.txt` or source directory. Use `:OrchLaunchCMakeProject` to change the
 source of an existing profile and `:OrchLaunchSelectProfile` to switch profiles.
@@ -516,7 +504,6 @@ The new default UI edits configuration files as plain JSON buffers:
 | `:OrchLaunchExternalTools` | Manage external tools (vim.ui.select) |
 | `:OrchLaunchExternalTool <name>` | Run an external tool |
 | `:OrchLaunchCMake` | Manage CMake profiles (vim.ui.select) |
-| `:OrchLaunchBuildProfiles` | Open the interactive build profile matrix and generation preview |
 | `:OrchLaunchDependencies` | Open the primary enabled dependency manager |
 | `:OrchLaunchConan` | Open the Conan 2 workspace |
 | `:OrchLaunchVcpkg` | Open the vcpkg workspace when enabled |

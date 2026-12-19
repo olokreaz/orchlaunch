@@ -184,7 +184,6 @@ local function actions()
         { label = "Browser (configurations)", run = cmd("OrchLaunch") },
         { label = "Toolchains", run = cmd("OrchLaunchToolchains") },
         { label = "External tools", run = cmd("OrchLaunchExternalTools") },
-        { label = "Build Profiles", run = cmd("OrchLaunchBuildProfiles") },
         { label = "CMake profiles", run = cmd("OrchLaunchCMake") },
         { label = "Set CMakeLists.txt for a profile…", run = cmd("OrchLaunchCMakeProject") },
         { label = "Reload .orch files", run = cmd("OrchLaunchReload") },

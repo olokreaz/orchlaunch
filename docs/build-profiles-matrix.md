@@ -1,6 +1,6 @@
 # Build Profiles Matrix
 
-Статус: первая версия реализована, этапы M1–M5. Пятый пункт [дорожной карты](../FUTURES.md).
+Статус: этапы M1–M5 реализованы, UI временно скрыт до пересмотра дизайна. Пятый пункт [дорожной карты](../FUTURES.md).
 
 ## Цель и границы первой версии
 
@@ -40,8 +40,8 @@ CMake presets, включая single-config и multi-config генераторы
 
 ## Как будет выглядеть интерфейс
 
-Предлагаемая команда `:OrchLaunchBuildProfiles`, пункт **Build Profiles** в
-меню `<leader>o`. Существующие `:OrchLaunchSelectProfile` (быстрый поиск) и
+Первоначальный дизайн предусматривал команду `:OrchLaunchBuildProfiles` и пункт **Build Profiles** в
+меню `<leader>o`. Эти точки входа отключены. Существующие `:OrchLaunchSelectProfile` (быстрый поиск) и
 `:OrchLaunchCMake` (редактирование JSON) остаются доступными.
 
 Пример основного окна для одного CMake project. Строки объединяют toolchain,

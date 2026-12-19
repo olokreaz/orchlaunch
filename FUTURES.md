@@ -21,7 +21,7 @@ toolchains, runner и интеграции с редактором.
 | 4 | LLVM Profiling | P2 | `-ftime-trace` (дорогие translation units, шаблоны, заголовки, оптимизации), LLVM coverage (`llvm-profdata`, `llvm-cov`), диагностика ASan/UBSan/TSan с `llvm-symbolizer`, интеграции clang-tidy/clang-format. |
 | 5 | Build Profiles Matrix | P1 | Матрица конфигураций, toolchains и архитектур, создание и безопасное переключение вариантов сборки. [План реализации и макеты UI](docs/build-profiles-matrix.md). |
 
-**Пункт 5, Build Profiles Matrix — реализована первая версия.** Общий
+**Пункт 5, Build Profiles Matrix — UI временно скрыт до пересмотра дизайна.** Общий
 профильный контекст из Matrix служит основой для Cache Editor, Project View,
 CTest и LLVM-интеграций.
 
@@ -45,7 +45,7 @@ CTest и LLVM-интеграций.
 - [x] Брейкпоинты проекта: условия, логпоинты, персистентность в `.orch/breakpoints.json`
 - [x] CMake-профили (manual + preset-derived), миграция legacy `[cmake]` → профиль `Default`
 - [x] CRUD профилей, `active`, импорт configure/build presets (`sync_cmake_profiles`)
-- [x] `:OrchLaunchBuildProfiles`: матрица, фильтр, просмотр контекста, preview генерации, клонирование, удаление и переключение
+- [x] Внутренняя реализация Build Profiles Matrix (UI скрыт, команда и пункт меню отключены)
 
 ## CMake (presets + File API + targets)
 - [x] Дискавери CMakePresets.json/User + `include`, `visible/resolve` с наследованием

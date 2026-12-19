@@ -62,6 +62,9 @@ for _, item in ipairs(picked_items or {}) do
 end
 h.contains("menu offers Run", table.concat(labels, "|"), "Run active configuration")
 h.contains("menu offers Build", table.concat(labels, "|"), "Build")
+h.check("profile matrix is hidden from the menu", not vim.tbl_contains(labels, "Build Profiles"))
+h.eq("profile matrix command is not registered", vim.fn.exists(":OrchLaunchBuildProfiles"), 0)
+h.eq("standard CMake profile picker is still registered", vim.fn.exists(":OrchLaunchSelectProfile"), 2)
 
 -- Choosing an entry runs it; choosing nothing does nothing and raises no error.
 picker_choice = "Toggle breakpoint"
